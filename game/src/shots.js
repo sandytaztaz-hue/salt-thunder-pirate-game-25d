@@ -3,7 +3,7 @@
 // steps with a scripted helm, so the frame is what real play looks like and the
 // same seed always gives the same frame. No scene is composited or faked.
 import { STEP } from './config.js';
-import { createWorld, resetWorld, SCREEN_LOST, SCREEN_PLAY, SCREEN_WON, stepWorld, tideSurge } from './world.js';
+import { createWorld, resetWorld, SCREEN_CHART, SCREEN_LOST, SCREEN_PLAY, SCREEN_WON, stepWorld, tideSurge } from './world.js';
 import { fireBroadside } from './cannons.js';
 import { applyDamage } from './ships.js';
 
@@ -50,6 +50,7 @@ export function stageCover(world) {
   world.player.speed = 135;
   world.knots = 13.5;
   world.player.hull = 132;
+  world.player.reload = 1.1; // mid-reload: the arc carries its RELOADING label
   world.player.crew = 13;
   const eel = world.enemies[0];
   eel.x = world.player.x - 640;
@@ -57,8 +58,8 @@ export function stageCover(world) {
   const galleon = world.enemies[2];
   galleon.x = world.player.x + 440;
   galleon.y = world.player.y - 260;
-  world.sea.gorm.x = world.player.x + 470;
-  world.sea.gorm.y = world.player.y - 170;
+  world.sea.gorm.x = world.player.x + 640;
+  world.sea.gorm.y = world.player.y - 40;
   world.sea.gorm.depth = 41;
   world.sea.squalls[0].x = world.player.x - 900;
   world.sea.squalls[0].y = world.player.y + 100;
@@ -161,11 +162,11 @@ export function stageStorm(world) {
   world.sea.whirlpool.x = world.player.x - 250;
   world.sea.whirlpool.y = world.player.y + 80;
   const eel = world.enemies[0];
-  eel.x = world.player.x - 500;
-  eel.y = world.player.y - 280;
+  eel.x = world.player.x - 350;
+  eel.y = world.player.y - 240;
   const galleon = world.enemies[2];
-  galleon.x = world.player.x - 750;
-  galleon.y = world.player.y + 220;
+  galleon.x = world.player.x - 500;
+  galleon.y = world.player.y + 80;
   world.sea.squalls[0].x = world.player.x - 900;
   world.sea.squalls[0].y = world.player.y + 100;
   world.sea.squalls[1].x = world.player.x - 200;
@@ -211,10 +212,30 @@ export function stageVictory(world) {
   return { screen: SCREEN_WON };
 }
 
+// Chart: the full-map admiralty folio (M key). The Kestrel sits mid-sea so
+// the dashed course to Treasure Isle reads across the whole parchment.
+export function stageChart(world) {
+  resetWorld(world);
+  world.screen = SCREEN_CHART;
+  world.crew.gold = 512;
+  world.crew.loot = 512;
+  world.player.x = 1600;
+  world.player.y = 350;
+  world.player.heading = 1.1;
+  world.player.speed = 110;
+  world.knots = 11.0;
+  world.sea.stormIn = 161;
+  world.log = ['Chart open — every isle named, the course set for Treasure Isle.'];
+  world.banner = '';
+  world.bannerAge = 0;
+  return { screen: SCREEN_CHART };
+}
+
 export function stageShot(name, world) {
   if (name === 'boarding') return stageBoarding(world);
   if (name === 'storm') return stageStorm(world);
   if (name === 'victory') return stageVictory(world);
+  if (name === 'chart') return stageChart(world);
   return stageCover(world);
 }
 

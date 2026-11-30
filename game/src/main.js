@@ -2,7 +2,7 @@
 // 1/60 s steps, and the renderer paints what is there. Screens: title, play,
 // paused, chart, won, lost.
 //
-// ?seed=N fixes the sea. ?shot=cover|boarding|storm|victory (with &seed=N) stages
+// ?seed=N fixes the sea. ?shot=cover|boarding|storm|victory|chart (with &seed=N) stages
 // that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
 import { BEST_KEY, STEP } from './config.js';
@@ -11,6 +11,7 @@ import { createWorld, EVENT_HIT, EVENT_OVER, EVENT_SUNK, resetWorld, SCREEN_CHAR
 import { ACTION_BOARD, ACTION_CHART, ACTION_CONFIRM, ACTION_CREW, ACTION_PAUSE, ACTION_REPAIR, ACTION_SURGE, ACTION_TRADE, createInput } from './input.js';
 import { createRenderer } from './render.js';
 import { stageShot } from './shots.js';
+import { spritesReady } from './ship-sprites.js';
 import { buyGood, moveHand, repairHull, sellGood } from './crew.js';
 import { createAudio } from './audio.js';
 
@@ -67,7 +68,9 @@ function runShot(name) {
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
   }
-  requestAnimationFrame(paint);
+  // Wait for the ship sprites (local files, fast) so the first painted
+  // frame already shows them; fall back after 2.5 s if a load ever stalls.
+  Promise.race([spritesReady, new Promise((r) => setTimeout(r, 2500))]).then(() => requestAnimationFrame(paint));
 }
 
 function runGame() {
