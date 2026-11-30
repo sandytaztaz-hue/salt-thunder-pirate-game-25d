@@ -7,6 +7,7 @@ import { arcPoints } from './cannons.js';
 import { cargoWeight, crewTotal } from './crew.js';
 import { formatClock } from './sea.js';
 import { sailLabel } from './ships.js';
+import { drawShipArt } from './ships-art.js';
 
 const PANEL = 'rgba(7, 20, 42, 0.93)';
 const PANEL_EDGE = '#e8a33d';
@@ -299,114 +300,7 @@ function drawShip(ctx, world, ship, override) {
   } else {
     ctx.rotate(ship.heel);
   }
-  const hullLen = (ship.kind === 'galleon' ? 210 : 150) * s;
-  const hullH = 34 * s;
-  // Wake trailing behind the stern.
-  ctx.strokeStyle = 'rgba(230, 245, 250, 0.55)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-hullLen / 2, 4);
-  ctx.quadraticCurveTo(-hullLen / 2 - 60 * s, 2, -hullLen / 2 - 120 * s, -6);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-hullLen / 2, 10);
-  ctx.quadraticCurveTo(-hullLen / 2 - 50 * s, 14, -hullLen / 2 - 100 * s, 22);
-  ctx.stroke();
-  // Hull: shaded wood with a dark keel and gunports.
-  const hullGrad = ctx.createLinearGradient(0, -hullH, 0, hullH);
-  hullGrad.addColorStop(0, '#8a5a33');
-  hullGrad.addColorStop(0.55, '#6b4226');
-  hullGrad.addColorStop(1, '#3d2412');
-  ctx.fillStyle = hullGrad;
-  ctx.beginPath();
-  ctx.moveTo(-hullLen / 2, -hullH * 0.4);
-  ctx.lineTo(hullLen / 2, -hullH * 0.4);
-  ctx.lineTo(hullLen / 2 - 12 * s, hullH * 0.7);
-  ctx.lineTo(-hullLen / 2 + 16 * s, hullH * 0.7);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#2c1a0c';
-  ctx.fillRect(-hullLen / 2 + 8 * s, hullH * 0.45, hullLen - 20 * s, 5 * s);
-  // Gunports.
-  ctx.fillStyle = '#1c1208';
-  const guns = ship.kind === 'galleon' ? 4 : 3;
-  for (let i = 0; i < guns; i += 1) {
-    const gx = -hullLen / 2 + 26 * s + i * ((hullLen - 52 * s) / Math.max(1, guns - 1));
-    ctx.beginPath();
-    ctx.arc(gx, 2 * s, 4.5 * s, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // Gold trim along the rail.
-  ctx.strokeStyle = '#e8a33d';
-  ctx.lineWidth = 2 * s;
-  ctx.beginPath();
-  ctx.moveTo(-hullLen / 2, -hullH * 0.4);
-  ctx.lineTo(hullLen / 2, -hullH * 0.4);
-  ctx.stroke();
-  // Masts and sails.
-  const masts = ship.kind === 'galleon' ? [-52, 0, 52] : [-28, 34];
-  const sailColor = ship.sail === 'red' ? '#c0392b' : ship.sail === 'dark' ? '#3a3348' : '#f7f2e2';
-  const sailShade = ship.sail === 'red' ? '#8e2418' : ship.sail === 'dark' ? '#241f31' : '#ddd2b4';
-  for (let m = 0; m < masts.length; m += 1) {
-    const mx = masts[m] * s;
-    const mastH = (ship.kind === 'galleon' ? 118 : 104) * s - Math.abs(masts[m]) * 0.25 * s;
-    ctx.strokeStyle = '#4a2f1a';
-    ctx.lineWidth = 4 * s;
-    ctx.beginPath();
-    ctx.moveTo(mx, -hullH * 0.4);
-    ctx.lineTo(mx, -mastH);
-    ctx.stroke();
-    const sailW = (ship.kind === 'galleon' ? 62 : 56) * s;
-    const sailH = mastH * 0.62;
-    const torn = ship.crippled && m === 0;
-    ctx.fillStyle = sailColor;
-    ctx.beginPath();
-    ctx.moveTo(mx - sailW / 2, -mastH + 8 * s);
-    ctx.quadraticCurveTo(mx, -mastH + sailH * 0.5, mx - sailW / 2 + 6 * s, -mastH + sailH);
-    ctx.lineTo(mx + sailW / 2 - 6 * s, -mastH + sailH);
-    ctx.quadraticCurveTo(mx, -mastH + sailH * 0.5, mx + sailW / 2, -mastH + 8 * s);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = sailShade;
-    ctx.beginPath();
-    ctx.moveTo(mx, -mastH + 8 * s);
-    ctx.quadraticCurveTo(mx + sailW * 0.28, -mastH + sailH * 0.5, mx, -mastH + sailH);
-    ctx.closePath();
-    ctx.fill();
-    if (torn) {
-      ctx.fillStyle = '#0b2f3a';
-      ctx.beginPath();
-      ctx.moveTo(mx - sailW * 0.3, -mastH + sailH * 0.4);
-      ctx.lineTo(mx + sailW * 0.1, -mastH + sailH * 0.75);
-      ctx.lineTo(mx - sailW * 0.05, -mastH + sailH * 0.45);
-      ctx.closePath();
-      ctx.fill();
-    }
-    // Crow's nest on the main mast.
-    if (m === 1 || (ship.kind === 'sloop' && m === 0)) {
-      ctx.fillStyle = '#5d3a20';
-      ctx.fillRect(mx - 7 * s, -mastH * 0.72, 14 * s, 6 * s);
-    }
-  }
-  // Captain's flag on the main mast.
-  const flagX = masts[masts.length - 1] * s;
-  ctx.fillStyle = ship.sail === 'white' ? '#e8a33d' : '#e5484d';
-  ctx.beginPath();
-  ctx.moveTo(flagX, -((ship.kind === 'galleon' ? 118 : 104) * s - Math.abs(masts[masts.length - 1]) * 0.25 * s));
-  ctx.lineTo(flagX + 22 * s, -((ship.kind === 'galleon' ? 118 : 104) * s - Math.abs(masts[masts.length - 1]) * 0.25 * s) + 5 * s);
-  ctx.lineTo(flagX, -((ship.kind === 'galleon' ? 118 : 104) * s - Math.abs(masts[masts.length - 1]) * 0.25 * s) + 10 * s);
-  ctx.closePath();
-  ctx.fill();
-  // Smoke when crippled.
-  if (ship.crippled && !ship.sunk) {
-    ctx.fillStyle = 'rgba(60, 60, 60, 0.5)';
-    for (let i = 0; i < 3; i += 1) {
-      const age = (world.time * 0.7 + i * 0.33) % 1;
-      ctx.beginPath();
-      ctx.arc(-hullLen * 0.2 + i * 14 * s, -hullH - age * 46 * s, (6 + age * 12) * s, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
+  drawShipArt(ctx, { s, kind: ship.kind, sail: ship.sail, crippled: ship.crippled, sunk: ship.sunk, time: world.time });
   ctx.restore();
   // Name plate and hull bar above the ship.
   const topY = y - (ship.kind === 'galleon' ? 150 : 132) * s;
