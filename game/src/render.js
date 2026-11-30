@@ -8,7 +8,7 @@ import { cargoWeight, crewTotal } from './crew.js';
 import { formatClock } from './sea.js';
 import { sailLabel } from './ships.js';
 import { drawShipSprite } from './ship-sprites.js';
-import { drawSunsetSky, drawChartSea, drawIsland2, drawCannonArc } from './scene-match.js';
+import { drawSunsetSky, drawChartSea, drawIsland2, drawCannonArc, serifText } from './scene-match.js';
 
 const PANEL = 'rgba(7, 20, 42, 0.93)';
 const PANEL_EDGE = '#e8a33d';
@@ -305,7 +305,7 @@ function drawShip(ctx, world, ship, override) {
   ctx.restore();
   // Name plate and hull bar above the ship.
   const topY = y - (ship.kind === 'galleon' ? 150 : 132) * s;
-  text(ctx, `${ship.name} · ${ship.kind === 'galleon' ? 'GALLEON' : 'SLOOP'}`, x, topY, 11, CREAM, 'bold', 'center');
+  serifText(ctx, `${ship.name} · ${ship.kind === 'galleon' ? 'GALLEON' : 'SLOOP'}`, x, topY, 11, CREAM, 'bold', 'center');
   bar(ctx, x - 52 * s, topY + 5, 104 * s, 6, ship.hull / ship.hullMax, ship.hull / ship.hullMax > 0.5 ? GREEN : ship.hull / ship.hullMax > 0.25 ? ORANGE : RED);
   if (ship.crippled && !ship.sunk) {
     text(ctx, 'CRIPPLED — BOARD [B]', x, topY + 26, 11, '#ffd27a', 'bold', 'center');
@@ -499,7 +499,7 @@ function drawShipPanel(ctx, world) {
   const x = 100;
   const y = 12;
   panel(ctx, x, y, 236, 100);
-  text(ctx, 'THE KESTREL', x + 12, y + 22, 15, CREAM);
+  serifText(ctx, 'THE KESTREL', x + 12, y + 22, 15, CREAM);
   text(ctx, 'ADM. MARA VOSS · SLOOP', x + 12, y + 38, 10, MUTED);
   text(ctx, `${world.knots.toFixed(1)} KTS`, x + 12, y + 56, 13, '#7fd4e8');
   text(ctx, sailLabel(player), x + 76, y + 56, 11, ORANGE);
@@ -543,7 +543,7 @@ function drawTopBar(ctx, world, soundOn) {
     ctx.strokeStyle = PANEL_EDGE;
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    text(ctx, world.banner, 360, 64, 12, '#ffe9a8', 'bold');
+    serifText(ctx, world.banner, 360, 64, 12, '#ffe9a8', 'bold', 'left', true);
   }
 }
 
@@ -551,7 +551,7 @@ function drawOrders(ctx, world) {
   const x = 8;
   const y = 118;
   panel(ctx, x, y, 216, 92);
-  text(ctx, "CAPTAIN'S ORDERS", x + 10, y + 18, 11, ORANGE);
+  serifText(ctx, "CAPTAIN'S ORDERS", x + 10, y + 18, 11, ORANGE);
   const gormDead = world.sea.gorm.state === 'deep' && world.kills >= 1;
   const rows = [
     [`SINK GORM`, world.kills >= 2 ? 'DONE' : '0/1'],
@@ -573,7 +573,7 @@ function drawCrewPanel(ctx, world, zones) {
   const w = 300;
   const h = 444;
   panel(ctx, x, y, w, h);
-  text(ctx, 'CREW & CARGO', x + 14, y + 24, 15, CREAM);
+  serifText(ctx, 'CREW & CARGO', x + 14, y + 24, 15, CREAM);
   text(ctx, 'Sloop · 6 Guns', x + 14, y + 42, 10, MUTED);
   rr(ctx, x + 196, y + 12, 46, 22, 4);
   ctx.fillStyle = ORANGE;
@@ -740,7 +740,7 @@ function drawChart(ctx, world) {
   ctx.lineWidth = 2;
   ctx.strokeRect(px, py, pw, ph);
   // Faint latitude / longitude grid.
-  ctx.strokeStyle = 'rgba(138, 106, 69, 0.22)';
+  ctx.strokeStyle = 'rgba(138, 106, 69, 0.45)';
   ctx.lineWidth = 1;
   for (let gx = px + 60; gx < px + pw; gx += 60) {
     ctx.beginPath();
@@ -822,7 +822,7 @@ function drawChart(ctx, world) {
   route(byKey('home'), byKey('reef'));
   // Depth soundings in small italic serif.
   for (const [fx, fy, depth] of [[0.62, 0.15, '9'], [0.12, 0.3, '14'], [0.8, 0.7, '16'], [0.45, 0.85, '7'], [0.3, 0.62, '21']]) {
-    serif(depth, px + fx * pw, py + fy * ph, 10, 'rgba(90, 70, 40, 0.75)', 'normal', 'center', true);
+    serif(depth, px + fx * pw, py + fy * ph, 12, 'rgba(90, 70, 40, 0.95)', 'normal', 'center', true);
   }
   // Compass roses: large bottom-left, smaller bottom-right. Drawn before
   // the islands so land sits over the rose edge, as on a real folio.
@@ -854,8 +854,37 @@ function drawChart(ctx, world) {
     ctx.fill();
     serif('N', cx, cy - r - 4, 11, '#5a4a30', 'bold', 'center');
   };
-  rose(px + 66, py + ph - 58, 30);
-  rose(px + pw - 66, py + ph - 58, 22);
+  rose(px + 66, py + ph - 58, 46);
+  rose(px + pw - 66, py + ph - 58, 32);
+  // Bold compass needle (jarum) over the large rose — must read at a glance.
+  {
+    const nx = px + 66, ny = py + ph - 58, nr = 46;
+    ctx.save();
+    ctx.fillStyle = '#8a2a1a';
+    ctx.beginPath();
+    ctx.moveTo(nx, ny - nr + 6);
+    ctx.lineTo(nx - 8, ny + 6);
+    ctx.lineTo(nx + 8, ny + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#3a2a16';
+    ctx.beginPath();
+    ctx.moveTo(nx, ny + nr - 8);
+    ctx.lineTo(nx - 7, ny - 4);
+    ctx.lineTo(nx + 7, ny - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#8a2a1a';
+    ctx.beginPath();
+    ctx.arc(nx, ny, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#8a2a1a';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(nx, ny, nr + 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   // Islands: hand-drawn shaded landmasses, never flat blobs. Each gets an
   // irregular coastline, a soft offset shadow, a lighter sunlit inner rise
   // and a double coastline stroke, plus short hill hachures.
@@ -881,10 +910,10 @@ function drawChart(ctx, world) {
     ctx.closePath();
   };
   const LAND = {
-    port: { base: '#8a9a5b', light: '#a8b878', dark: '#5f7038' },
-    treasure: { base: '#c9a86a', light: '#e0c48d', dark: '#96742f' },
-    wreck: { base: '#9a8a76', light: '#b8a894', dark: '#6a5a44' },
-    reef: { base: '#c08a7a', light: '#d8a894', dark: '#8f5a4a' },
+    port: { base: '#8a9a5b', light: '#c2d495', dark: '#4a5c26' },
+    treasure: { base: '#c9a86a', light: '#eed096', dark: '#7d5c22' },
+    wreck: { base: '#9a8a76', light: '#cbbca6', dark: '#54432f' },
+    reef: { base: '#c08a7a', light: '#e8bcab', dark: '#74483a' },
   };
   ISLANDS.forEach((isle, idx) => {
     const { p, pts } = islandShape(isle, idx, 1);
@@ -912,7 +941,7 @@ function drawChart(ctx, world) {
     trace(inner.map(([sx, sy]) => [sx - 4, sy - 3]));
     ctx.stroke();
     // Hill hachures: short shading strokes on the larger isles.
-    ctx.strokeStyle = 'rgba(90, 60, 25, 0.5)';
+    ctx.strokeStyle = 'rgba(90, 60, 25, 0.68)';
     ctx.lineWidth = 1;
     for (let k = 0; k < 3; k += 1) {
       const hx = p.x - 12 + k * 12;
@@ -924,7 +953,7 @@ function drawChart(ctx, world) {
     // Name in classic serif above the isle; wreck keeps its salvage line.
     serif(isle.name, p.x, p.y - 34, 12, '#3a2a16', 'bold', 'center');
     if (isle.kind === 'wreck' && !world.wreckLooted) {
-      serif('SALVAGE [E] 120g', p.x, p.y + 46, 10, '#7a5a10', 'bold', 'center');
+      serif('SALVAGE [E] 120g', p.x - 152, p.y + 4, 10, '#7a5a10', 'bold', 'center');
     }
   });
   // Squalls: blue rings over the sea.
@@ -944,6 +973,71 @@ function drawChart(ctx, world) {
     serif('SQUALL', p.x, p.y + 3, 9, '#466078', 'bold', 'center');
   }
   // The Kestrel + dashed course to Treasure Isle, with a waypoint diamond.
+  // Island detail (Sand: full map with island detail) — trees and
+  // structures on top of the shaded slopes, per isle.
+  ISLANDS.forEach((isle, idx) => {
+    const { p, pts } = islandShape(isle, idx, 1);
+    const land = LAND[isle.kind] ?? LAND.reef;
+    ctx.save();
+    ctx.strokeStyle = land.dark;
+    ctx.lineWidth = 2;
+    trace(pts);
+    ctx.stroke();
+    if (isle.kind === 'port' || isle.kind === 'treasure') {
+      ctx.fillStyle = '#2c4a22';
+      for (const [tx, ty] of [[-14, -4], [-4, -8], [8, -5]]) {
+        ctx.beginPath();
+        ctx.moveTo(p.x + tx, p.y + ty - 6);
+        ctx.lineTo(p.x + tx - 4, p.y + ty);
+        ctx.lineTo(p.x + tx + 4, p.y + ty);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    if (isle.kind === 'port') {
+      ctx.fillStyle = '#f2ead8';
+      ctx.fillRect(p.x + 12, p.y - 20, 5, 20);
+      ctx.fillStyle = '#a33327';
+      ctx.fillRect(p.x + 12, p.y - 20, 5, 4);
+      ctx.fillStyle = '#ffd27a';
+      ctx.beginPath();
+      ctx.arc(p.x + 14.5, p.y - 22, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isle.kind === 'treasure') {
+      ctx.fillStyle = '#e0c48d';
+      ctx.beginPath();
+      ctx.moveTo(p.x - 12, p.y + 2);
+      ctx.lineTo(p.x, p.y - 14);
+      ctx.lineTo(p.x, p.y + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#96742f';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 14);
+      ctx.lineTo(p.x + 12, p.y + 2);
+      ctx.lineTo(p.x, p.y + 2);
+      ctx.closePath();
+      ctx.fill();
+    } else if (isle.kind === 'reef') {
+      ctx.fillStyle = '#6a6a72';
+      for (const [rx, rh] of [[-10, 8], [4, 11]]) {
+        ctx.beginPath();
+        ctx.moveTo(p.x + rx - 6, p.y + 2);
+        ctx.lineTo(p.x + rx, p.y - rh);
+        ctx.lineTo(p.x + rx + 6, p.y + 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (isle.kind === 'wreck') {
+      ctx.strokeStyle = '#4a3421';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(p.x - 5, p.y + 2);
+      ctx.lineTo(p.x + 6, p.y - 12);
+      ctx.stroke();
+    }
+    ctx.restore();
+  });
   const kp = chartPos({ x: world.player.x, y: world.player.y });
   const tp = chartPos(ISLANDS.find((isle) => isle.key === 'isle'));
   ctx.strokeStyle = '#a33';
