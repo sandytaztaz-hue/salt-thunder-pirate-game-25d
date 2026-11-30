@@ -58,7 +58,7 @@ export function stageCover(world) {
   const galleon = world.enemies[2];
   galleon.x = world.player.x + 440;
   galleon.y = world.player.y - 260;
-  world.sea.gorm.x = world.player.x + 430;
+  world.sea.gorm.x = world.player.x + 640;
   world.sea.gorm.y = world.player.y - 40;
   world.sea.gorm.depth = 41;
   world.sea.squalls[0].x = world.player.x - 900;

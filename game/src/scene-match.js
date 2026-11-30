@@ -33,7 +33,7 @@ function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-export function serifText(ctx, str, x, y, size, color, weight = 'bold', align = 'left', italic = false) {
+function serifText(ctx, str, x, y, size, color, weight = 'bold', align = 'left', italic = false) {
   ctx.save();
   ctx.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${SERIF}`;
   ctx.fillStyle = color;
@@ -101,11 +101,7 @@ function shipBoxes(world) {
   const g = world.sea && world.sea.gorm;
   if (g) {
     const p = worldToScreen(world, g.x, g.y);
-    if (world.sea.stormActive) {
-      boxes.push({ x: p.x - 130, y: p.y - 150, w: 320, h: 230 });
-    } else {
-      boxes.push({ x: p.x - 80, y: p.y - 44, w: 160, h: 64 });
-    }
+    boxes.push({ x: p.x - 95, y: p.y - 110, w: 190, h: 140 });
   }
   return boxes;
 }
@@ -160,12 +156,6 @@ export function placeLabel(ctx, text, x, y, opts = {}) {
     { dx: 0, dy: 26 },
     { dx: 0, dy: -46 },
     { dx: 0, dy: 50 },
-    { dx: 0, dy: -72 },
-    { dx: 120, dy: -72 },
-    { dx: -120, dy: -72 },
-    { dx: 900 - x, dy: 0 },
-    { dx: 900 - x, dy: 80 },
-    { dx: 900 - x, dy: -80 },
     { dx: -(w / 2 + 14), dy: 0 },
     { dx: w / 2 + 14, dy: 0 },
   ];
@@ -177,17 +167,6 @@ export function placeLabel(ctx, text, x, y, opts = {}) {
     if (box.y < 6 || box.y + box.h > VIEW_H - 34) continue;
     if (blockers.some((b) => hitsBox(box, b))) continue;
     placedBoxes.push({ x: box.x - 4, y: box.y - 4, w: box.w + 8, h: box.h + 8 });
-    if (Math.abs(c.dx) > 40 || Math.abs(c.dy) > 40) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(245, 230, 200, 0.5)';
-      ctx.setLineDash([3, 3]);
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(x, y);
-      ctx.stroke();
-      ctx.restore();
-    }
     ctx.save();
     rr(ctx, box.x, box.y, box.w, box.h, 5);
     ctx.fillStyle = 'rgba(6, 18, 32, 0.85)';
@@ -232,17 +211,17 @@ export function drawSunsetSky(ctx, world) {
   const sunX = 486;
   const sunY = HORIZON_Y - 30;
   const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 95);
-  glow.addColorStop(0, storm ? 'rgba(255, 214, 130, 0.55)' : 'rgba(255, 220, 130, 0.75)');
+  glow.addColorStop(0, storm ? 'rgba(255, 214, 130, 0.4)' : 'rgba(255, 220, 130, 0.6)');
   glow.addColorStop(1, 'rgba(255, 220, 130, 0)');
   ctx.fillStyle = glow;
   ctx.fillRect(sunX - 100, sunY - 100, 200, 200);
   ctx.fillStyle = storm ? '#f2d28a' : '#ffe9a8';
   ctx.beginPath();
-  ctx.arc(sunX, sunY, 30, 0, Math.PI * 2);
+  ctx.arc(sunX, sunY, 26, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#fff6d8';
   ctx.beginPath();
-  ctx.arc(sunX, sunY, 20, 0, Math.PI * 2);
+  ctx.arc(sunX, sunY, 17, 0, Math.PI * 2);
   ctx.fill();
 
   // Thin horizontal cloud layers, warm-lit underneath.
@@ -253,10 +232,9 @@ export function drawSunsetSky(ctx, world) {
         { x: 300 + drift * 0.5, y: 92, w: 460, c: 'rgba(52, 38, 62, 0.85)' },
       ]
     : [
-        { x: 120 + drift, y: 30, w: 360, c: 'rgba(255, 190, 120, 0.50)' },
-        { x: 700 - drift, y: 58, w: 280, c: 'rgba(255, 170, 100, 0.45)' },
-        { x: 300 + drift * 0.5, y: 92, w: 450, c: 'rgba(240, 150, 90, 0.42)' },
-        { x: 880 + drift * 0.5, y: 116, w: 300, c: 'rgba(255, 200, 130, 0.38)' },
+        { x: 120 + drift, y: 34, w: 340, c: 'rgba(255, 190, 120, 0.30)' },
+        { x: 700 - drift, y: 62, w: 260, c: 'rgba(255, 170, 100, 0.26)' },
+        { x: 300 + drift * 0.5, y: 96, w: 430, c: 'rgba(240, 150, 90, 0.24)' },
       ];
   for (const cl of clouds) {
     ctx.fillStyle = cl.c;
@@ -298,7 +276,7 @@ export function drawChartSea(ctx, world) {
 
   // Thin lat/long chart grid (straight, low contrast) — the old mechanical
   // "ladder" perspective grid is gone.
-  ctx.strokeStyle = 'rgba(190, 220, 210, 0.10)';
+  ctx.strokeStyle = 'rgba(190, 220, 210, 0.07)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = 48; x < VIEW_W; x += 96) {
@@ -388,7 +366,7 @@ export function drawChartSea(ctx, world) {
   }
 
   // Short horizontal wave strokes, deterministic placement.
-  for (let i = 0; i < 64; i += 1) {
+  for (let i = 0; i < 48; i += 1) {
     const wx = ((i * 97) % 1240) + 20;
     const wy = 170 + ((i * 53) % 290);
     if (wx > 950 && wy < 460) continue; // keep the crew panel water clean
@@ -399,37 +377,6 @@ export function drawChartSea(ctx, world) {
     ctx.moveTo(wx, wy);
     ctx.lineTo(wx + len, wy);
     ctx.stroke();
-  }
-
-  // Floating markers so no stretch of sea is empty: a striped buoy and
-  // a drifting cargo crate (both exist in our world).
-  const markers = [
-    { x: 240, y: 415, kind: 'buoy' },
-    { x: 860, y: 425, kind: 'crate' },
-  ];
-  for (const mk of markers) {
-    if (mk.kind === 'buoy') {
-      ctx.fillStyle = '#c8452c';
-      ctx.beginPath();
-      ctx.arc(mk.x, mk.y, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#f2ead8';
-      ctx.fillRect(mk.x - 6, mk.y - 2, 12, 4);
-      ctx.strokeStyle = 'rgba(220, 240, 245, 0.35)';
-      ctx.beginPath();
-      ctx.arc(mk.x, mk.y, 11, 0, Math.PI * 2);
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = '#8a6a3a';
-      ctx.fillRect(mk.x - 7, mk.y - 5, 14, 10);
-      ctx.strokeStyle = '#4a3421';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(mk.x - 7, mk.y - 5, 14, 10);
-      ctx.beginPath();
-      ctx.moveTo(mk.x - 7, mk.y - 5);
-      ctx.lineTo(mk.x + 7, mk.y + 5);
-      ctx.stroke();
-    }
   }
 
   // Squalls: soft dashed rings + label placed clear.
