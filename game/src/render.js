@@ -9,6 +9,7 @@ import { formatClock } from './sea.js';
 import { sailLabel } from './ships.js';
 import { drawShipSprite } from './ship-sprites.js';
 import { drawSunsetSky, drawChartSea, drawIsland2, drawCannonArc } from './scene-match.js';
+import { drawSmoke } from './cannon-smoke.js';
 
 const PANEL = 'rgba(7, 20, 42, 0.93)';
 const PANEL_EDGE = '#e8a33d';
@@ -379,6 +380,210 @@ function drawGorm(ctx, world) {
   const stateText = gorm.state === 'slamming' ? 'SLAM!' : gorm.state === 'rising' ? 'RISING' : `SLAM IN ${Math.max(0, Math.ceil(gorm.slamIn))}s`;
   text(ctx, `GORM THE TIDEBREAKER · ${stateText}`, p.x, p.y - 112 * s * rise, 12, '#ffd27a', 'bold', 'center');
   bar(ctx, p.x - 70, p.y - 104 * s * rise, 140, 6, 1, RED);
+}
+
+// Round 3 — boarding flotsam. The boarding shot's open sea was empty, so the
+// wreck of the fight now litters it: broken planks, stove-in barrels, and a
+// treasure chest spilling gold beside the crippled Red Eel. Every piece is
+// painted, not emoji: weathered wood with grain and nails, iron-hooped
+// staves, brass-bound chest, each sitting in its own soft water shadow with
+// a few white wake flecks so it belongs to the sea instead of floating on
+// top of it. Items arrive as world-space data (world.seaFill.flotsam,
+// staged per shot in shots.js) and are projected with worldToScreen, so
+// they depth-sort with the ships and scale with distance exactly like
+// everything else on the water.
+function drawFlotsam(ctx, world, item) {
+  const p = worldToScreen(world, item.x, item.y);
+  const s = p.scale * (item.s ?? 1);
+  const x = p.x;
+  const y = p.y;
+  if (x < -80 || x > VIEW_W + 80 || y < HORIZON_Y - 10 || y > VIEW_H + 40) return;
+  ctx.save();
+  ctx.translate(x, y);
+  // Soft water shadow first: a dark ellipse squashed flat, so the piece
+  // reads as sitting IN the water, not pasted on it.
+  ctx.fillStyle = 'rgba(6, 18, 30, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(0, 6 * s, 30 * s, 5 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.rotate(item.rot ?? 0);
+  if (item.kind === 'planks') {
+    // Three broken boards, splayed like a fan, edges splintered.
+    const boards = [
+      { dx: -16, dy: -4, r: -0.28, w: 34, c: '#8a6a3e' },
+      { dx: 2, dy: 2, r: 0.12, w: 40, c: '#7a5a34' },
+      { dx: 12, dy: -8, r: 0.5, w: 30, c: '#6b4e2c' },
+    ];
+    for (const b of boards) {
+      ctx.save();
+      ctx.translate(b.dx * s, b.dy * s);
+      ctx.rotate(b.r);
+      ctx.fillStyle = b.c;
+      ctx.fillRect((-b.w / 2) * s, -4 * s, b.w * s, 8 * s);
+      // Wood grain: two darker lines along the board.
+      ctx.strokeStyle = 'rgba(46, 30, 14, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo((-b.w / 2 + 3) * s, -1.5 * s);
+      ctx.lineTo((b.w / 2 - 3) * s, -1.5 * s);
+      ctx.moveTo((-b.w / 2 + 3) * s, 2 * s);
+      ctx.lineTo((b.w / 2 - 3) * s, 2 * s);
+      ctx.stroke();
+      // Nail heads at each end.
+      ctx.fillStyle = 'rgba(30, 20, 10, 0.8)';
+      ctx.beginPath();
+      ctx.arc((-b.w / 2 + 4) * s, 0, 1.4 * s, 0, Math.PI * 2);
+      ctx.arc((b.w / 2 - 4) * s, 0, 1.4 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    // One splintered end sticking up out of the water.
+    ctx.strokeStyle = '#9a7a4a';
+    ctx.lineWidth = 2 * s;
+    ctx.beginPath();
+    ctx.moveTo(18 * s, -6 * s);
+    ctx.lineTo(24 * s, -14 * s);
+    ctx.stroke();
+  } else if (item.kind === 'barrels') {
+    // Two barrels locked together, one on its side, one upright and stove.
+    drawBarrel(ctx, -12 * s, 0, 1.05 * s, 0.5);
+    drawBarrel(ctx, 12 * s, 2 * s, 0.95 * s, -0.35);
+  } else if (item.kind === 'barrel') {
+    drawBarrel(ctx, 0, 0, 1.1 * s, 0);
+  } else if (item.kind === 'chest') {
+    // A brass-bound chest, lid sprung open, gold spilling onto the water.
+    ctx.fillStyle = '#4a2f16';
+    ctx.fillRect(-20 * s, -6 * s, 40 * s, 16 * s);
+    ctx.fillStyle = '#5d3c1d';
+    ctx.beginPath();
+    ctx.ellipse(0, -6 * s, 20 * s, 9 * s, 0, Math.PI, 0);
+    ctx.fill();
+    // Brass bands and corner studs.
+    ctx.fillStyle = '#c9a227';
+    ctx.fillRect(-20 * s, -2 * s, 40 * s, 2.5 * s);
+    ctx.fillRect(-14 * s, -6 * s, 3 * s, 16 * s);
+    ctx.fillRect(11 * s, -6 * s, 3 * s, 16 * s);
+    ctx.beginPath();
+    ctx.arc(-18 * s, 8 * s, 1.6 * s, 0, Math.PI * 2);
+    ctx.arc(18 * s, 8 * s, 1.6 * s, 0, Math.PI * 2);
+    ctx.fill();
+    // Gold spilling from the open lid: coins and one bright glint.
+    ctx.fillStyle = '#ffd94d';
+    for (const [cx, cy, cr] of [[-10, -10, 2.6], [-4, -13, 2.2], [3, -11, 2.6], [9, -8, 2.0], [14, -4, 2.2]]) {
+      ctx.beginPath();
+      ctx.arc(cx * s, cy * s, cr * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(255, 244, 180, 0.95)';
+    ctx.lineWidth = 1.2 * s;
+    ctx.beginPath();
+    ctx.moveTo(-4 * s, -20 * s);
+    ctx.lineTo(-4 * s, -8 * s);
+    ctx.moveTo(-10 * s, -14 * s);
+    ctx.lineTo(2 * s, -14 * s);
+    ctx.stroke();
+  }
+  // Wake flecks: a few white ticks where the piece meets the water.
+  ctx.rotate(-(item.rot ?? 0));
+  ctx.strokeStyle = 'rgba(235, 248, 255, 0.55)';
+  ctx.lineWidth = 1.2 * s;
+  ctx.beginPath();
+  ctx.moveTo(-26 * s, 8 * s);
+  ctx.lineTo(-18 * s, 8 * s);
+  ctx.moveTo(18 * s, 9 * s);
+  ctx.lineTo(26 * s, 9 * s);
+  ctx.moveTo(-8 * s, 11 * s);
+  ctx.lineTo(4 * s, 11 * s);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// One stave barrel, drawn at the origin, tipped by `tilt`. Alternating
+// staves, two dark iron hoops, and a pale top ellipse so it reads as a
+// round barrel from any small angle.
+function drawBarrel(ctx, x, y, s, tilt) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+  const staveColors = ['#7d5a2e', '#8a6536', '#6f4e26'];
+  for (let i = 0; i < 5; i += 1) {
+    ctx.fillStyle = staveColors[i % 3];
+    ctx.fillRect((-11 + i * 4.4) * s, -9 * s, 4.4 * s, 18 * s);
+  }
+  ctx.fillStyle = '#a8814a';
+  ctx.beginPath();
+  ctx.ellipse(0, -9 * s, 11 * s, 3.5 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#2e2113';
+  ctx.fillRect(-11 * s, -6 * s, 22 * s, 2 * s);
+  ctx.fillRect(-11 * s, 5 * s, 22 * s, 2 * s);
+  ctx.restore();
+}
+
+// Round 3 — boarding sky life. Seagulls wheel over the fight and a far-off
+// sail stands on the horizon, so the boarding frame has air in it as well
+// as sea. These are screen-space items (world.seaFill.sky): gulls live in
+// the sky above the horizon line, the distant sail sits exactly on it.
+// Fixed positions, fixed wing beats — no randomness — so re-renders are
+// identical.
+function drawBoardingSky(ctx, skyItems) {
+  ctx.save();
+  for (const item of skyItems) {
+    if (item.kind === 'gull') {
+      const span = 10 * (item.s ?? 1);
+      const lift = (item.flap ?? 0) * 3;
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      // Pale under-edge first, then the dark wing stroke on top: the gull
+      // reads against both the bright sun glare and the dark sea.
+      ctx.strokeStyle = 'rgba(245, 235, 210, 0.5)';
+      ctx.beginPath();
+      ctx.moveTo(item.sx - span, item.sy + 1.5);
+      ctx.quadraticCurveTo(item.sx - span / 2, item.sy - 7 - lift + 1.5, item.sx, item.sy + 1.5);
+      ctx.quadraticCurveTo(item.sx + span / 2, item.sy - 7 - lift + 1.5, item.sx + span, item.sy + 1.5);
+      ctx.stroke();
+      ctx.strokeStyle = '#232a36';
+      ctx.beginPath();
+      ctx.moveTo(item.sx - span, item.sy);
+      ctx.quadraticCurveTo(item.sx - span / 2, item.sy - 7 - lift, item.sx, item.sy);
+      ctx.quadraticCurveTo(item.sx + span / 2, item.sy - 7 - lift, item.sx + span, item.sy);
+      ctx.stroke();
+    } else if (item.kind === 'distant-sail') {
+      const s = item.s ?? 1;
+      const x = item.sx;
+      const y = item.sy;
+      // A far-off sloop, hull-down on the horizon: dark hull, one pale
+      // lateen sail catching the sunset, and a faint glare streak below.
+      ctx.fillStyle = 'rgba(24, 18, 26, 0.9)';
+      ctx.beginPath();
+      ctx.moveTo(x - 13 * s, y);
+      ctx.lineTo(x + 13 * s, y);
+      ctx.lineTo(x + 9 * s, y + 3.5 * s);
+      ctx.lineTo(x - 9 * s, y + 3.5 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(24, 18, 26, 0.9)';
+      ctx.lineWidth = 1.2 * s;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y - 24 * s);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(245, 230, 200, 0.95)';
+      ctx.beginPath();
+      ctx.moveTo(x, y - 23 * s);
+      ctx.lineTo(x + 11 * s, y - 2 * s);
+      ctx.lineTo(x, y - 2 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(245, 210, 140, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x - 16 * s, y + 7 * s);
+      ctx.lineTo(x + 16 * s, y + 7 * s);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 function drawArc(ctx, world) {
@@ -1061,11 +1266,19 @@ export function createRenderer(canvas) {
       for (const enemy of world.enemies) {
         drawables.push({ y: enemy.y, draw: () => drawShip(ctx, world, enemy) });
       }
+      // Round 3: boarding flotsam depth-sorts with the ships by world y.
+      for (const item of world.seaFill?.flotsam ?? []) {
+        drawables.push({ y: item.y, draw: () => drawFlotsam(ctx, world, item) });
+      }
       drawables.push({ y: world.sea.gorm.y, draw: () => drawGorm(ctx, world) });
       drawables.push({ y: world.player.y, draw: () => drawShip(ctx, world, world.player) });
       drawables.sort((a, b) => a.y - b.y);
       for (const item of drawables) item.draw();
       drawCannonArc(ctx, world);
+      // Round 3: staged firing smoke (cover shot) and boarding sky life
+      // (gulls + distant sail) sit above the ships and the arc, below HUD.
+      if (world.smoke) drawSmoke(world.smoke, ctx);
+      if (world.seaFill && world.seaFill.sky) drawBoardingSky(ctx, world.seaFill.sky);
       drawCompass(ctx, world);
       drawShipPanel(ctx, world);
       drawTopBar(ctx, world, soundOn);

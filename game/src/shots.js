@@ -6,6 +6,8 @@ import { STEP } from './config.js';
 import { createWorld, resetWorld, SCREEN_CHART, SCREEN_LOST, SCREEN_PLAY, SCREEN_WON, stepWorld, tideSurge } from './world.js';
 import { fireBroadside } from './cannons.js';
 import { applyDamage } from './ships.js';
+import { worldToScreen } from './render.js';
+import { createSmokeSystem, broadsideGunports, sampleShotArc } from './cannon-smoke.js';
 
 // A minimal input stand-in: helm, sails, mouse aim and clicks, scripted per scene.
 function scriptedInput(overrides = {}) {
@@ -86,7 +88,53 @@ export function stageCover(world) {
   world.banner = 'Full canvas raised — red sails sighted off Treasure Isle!';
   world.bannerAge = 0;
   world.sea.stormIn = 161;
+  // Round 3: the broadside has just fired — hang its powder smoke off the
+  // Kestrel's gunports so the cannon scene reads at a glance.
+  stageCoverSmoke(world);
   return { screen: SCREEN_PLAY };
+}
+
+// Round 3 — cover firing smoke (Sand 22:03 WIT: "adegan meriamnya ga jelas,
+// yg tembak meriam keluarin efek asap tembaknya").
+//
+// The Kestrel has just fired her port broadside at the Red Eel: the game
+// already staged the balls in flight, the arc, and the HIT text — but the
+// muzzle itself was bare, so the shot seemed to come from nowhere. This
+// hangs a big, pale powder cloud off her gunports and a faint trail along
+// the first stretch of the arc, so the eye goes muzzle -> arc -> target in
+// one glance.
+//
+// Placement is computed from the anchored ships, never hard-coded to the
+// frame: the Kestrel's screen centre comes from worldToScreen, her gun
+// deck runs along the port (west) side of the hull at waterline height,
+// and the firing angle points from the gunports at the Red Eel. If staging
+// ever moves the ships, the smoke follows them.
+//
+// Age: the cloud is stepped 0.35 s (seven 0.05 s steps) after firing, so
+// the puffs have already swelled, thinned, and started sliding downwind —
+// a lived-in burst, not a birth flash. The system is seeded (seed 7, the
+// screenshot seed), so the cloud is byte-identical on every re-render.
+function stageCoverSmoke(world) {
+  const muzzle = worldToScreen(world, world.player.x, world.player.y);
+  const eelScreen = worldToScreen(world, world.aimWorld.x, world.aimWorld.y);
+  // The sprite draws 1.2x the projection scale; the gun deck runs from
+  // just behind the bow to just ahead of the stern castle, a hand above
+  // the waterline. Four guns: bow to stern, west to east.
+  const s = muzzle.scale * 1.2;
+  const bowPort = { x: muzzle.x - 148 * s, y: muzzle.y + 6 * s };
+  const sternPort = { x: muzzle.x - 8 * s, y: muzzle.y + 6 * s };
+  const gunports = broadsideGunports(bowPort, sternPort, 4);
+  // Firing angle: from the gun line at the Red Eel — due west, a touch up.
+  const midPort = gunports[1];
+  const angle = Math.atan2(eelScreen.y - midPort.y, eelScreen.x - midPort.x);
+  const smoke = createSmokeSystem({ seed: 7 });
+  smoke.fireBroadside(gunports, angle);
+  // Faint short trail along the first stretch of the shot arc, from the
+  // westernmost gunport toward the eel, so the shot reads instantly.
+  const arc = sampleShotArc(gunports[0], eelScreen, 24, 26);
+  smoke.trail(arc);
+  for (let i = 0; i < 7; i += 1) smoke.update(0.05);
+  world.smoke = smoke;
 }
 
 // Boarding: the Red Eel crippled and listing beside the Kestrel, grapples away,
@@ -130,7 +178,66 @@ export function stageBoarding(world) {
   world.bannerAge = 0;
   world.sea.stormIn = 132;
   world.aimWorld = { x: eel.x, y: eel.y };
+  // Round 3: fill the empty sea with the wreck of the fight — planks,
+  // barrels, a spilled treasure chest by the crippled eel, gulls, and a
+  // far-off sail on the horizon.
+  world.seaFill = boardingSeaFill(world);
   return { screen: SCREEN_PLAY };
+}
+
+// Round 3 — boarding sea fill. The boarding frame had a big empty band of
+// dark sea down the left and centre, below the Saltquay island and the
+// wreck label. This litters it with what a boarding action leaves behind:
+//
+//   - broken planks where the eel's rail was stove in,
+//   - stove-in barrels, one pair locked together and one adrift alone,
+//   - a brass-bound treasure chest, lid sprung, gold spilling — drifting
+//     just off the crippled Red Eel's quarter, the prize the boarders
+//     came for,
+//   - seagulls wheeling in the sky over the fight,
+//   - a far-off sail standing on the horizon, so the world feels bigger
+//     than this one fight.
+//
+// Positions are offsets from the anchored Kestrel, written as world
+// coordinates (the renderer projects them), with the screen target noted
+// so a later reader can see why each piece sits where it does. Nothing
+// is placed over a ship, over the boarding action, or over a HUD panel:
+// the flotsam keeps to open water, the gulls keep to open sky, and the
+// distant sail keeps to a clear stretch of horizon between the sun and
+// the whirlpool label. All positions are fixed data — no randomness — so
+// re-renders are identical.
+function boardingSeaFill(world) {
+  const px = world.player.x;
+  const py = world.player.y;
+  return {
+    flotsam: [
+      // Broken planks, screen (210, 300): open water left of the Kestrel,
+      // below the squall label, clear of the Saltquay island.
+      { kind: 'planks', x: px - 782, y: py - 13, rot: 0.5, s: 1.0 },
+      // Broken planks, screen (330, 380): low centre-left, below the
+      // SALVAGE label, above the control bar.
+      { kind: 'planks', x: px - 564, y: py + 197, rot: -0.35, s: 1.1 },
+      // Two barrels locked together, screen (140, 360): low far-left,
+      // clear of the island and the squall label.
+      { kind: 'barrels', x: px - 909, y: py + 145, rot: 0.2, s: 1.0 },
+      // One barrel adrift alone, screen (520, 390): low centre, below
+      // the Kestrel's hull, above the log line.
+      { kind: 'barrel', x: px - 218, y: py + 224, rot: -0.15, s: 0.9 },
+      // Treasure chest, lid sprung, gold spilling, screen (830, 355):
+      // just off the crippled Red Eel's quarter, below her stern wake and
+      // clear of the SHATTER REEF label (which sits left of it).
+      { kind: 'chest', x: px + 345, y: py + 132, rot: 0.12, s: 1.0 },
+    ],
+    sky: [
+      // Three gulls over the fight, wings at fixed beats.
+      { kind: 'gull', sx: 500, sy: 128, s: 1.0, flap: -1 },
+      { kind: 'gull', sx: 560, sy: 108, s: 0.85, flap: 1 },
+      { kind: 'gull', sx: 950, sy: 118, s: 1.1, flap: 0 },
+      // A far-off sloop on the horizon, screen (555, 144): clear water
+      // between the sun and the whirlpool label.
+      { kind: 'distant-sail', sx: 555, sy: 144, s: 1.0 },
+    ],
+  };
 }
 
 // Storm: the front has broken. Rain, a whirlpool, and Gorm surfaced huge beside
