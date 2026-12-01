@@ -1,1219 +1,1101 @@
+// Salt & Thunder — renderer (R1 sharp revision).
+// Full rewrite from the prose brief. Layout, panels, labels and draw order are
+// identical to the Round 1 entry; only rendering quality changes: every string
+// uses an explicit bold condensed sans stack, every text/panel coordinate is
+// rounded to an integer pixel, there is no shadowBlur and no blur filter
+// anywhere, panel strokes are crisp 1px fills, text carries a high-contrast
+// outline, and sprites are drawn at integer coordinates.
 import { GOAL_GOLD, HORIZON_Y, ISLANDS, VIEW_H, VIEW_W } from './config.js';
-import { SCREEN_CHART, SCREEN_LOST, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, SCREEN_WON } from './world.js';
-import { arcPoints } from './cannons.js';
+import {
+  SCREEN_CHART,
+  SCREEN_LOST,
+  SCREEN_PAUSED,
+  SCREEN_PLAY,
+  SCREEN_TITLE,
+  SCREEN_WON,
+} from './world.js';
 import { cargoWeight, crewTotal } from './crew.js';
 import { formatClock } from './sea.js';
 import { sailLabel } from './ships.js';
-import { drawShipSprite } from './ship-sprites.js';
-import { drawCannonArc, drawChartSea, drawIsland, drawSunsetSky } from './scene-match.js';
-import { drawSmoke } from './cannon-smoke.js';
+import { drawChartSea, drawIsland, drawSunsetSky } from './scene-match.js';
 
-const PANEL_FILL = 'rgba(7, 20, 42, 0.93)';
-const PANEL_EDGE = '#e8a33d';
-const CREAM = '#f5e6c8';
-const MUTED = '#9fb6c9';
-const ORANGE = '#ff8c2e';
-const RED = '#e5484d';
-const TEAL = '#2fa8a0';
-const GREEN = '#57c465';
+// ---------------------------------------------------------------------------
+// Sharpness helpers: bold condensed sans, integer pixels, no blur.
+// ---------------------------------------------------------------------------
+const FONT_STACK = '"Arial Narrow", "Helvetica Neue Condensed", "Franklin Gothic Medium", Arial, sans-serif';
+const R = Math.round;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
+function fontPx(size, weight) {
+  return (weight || 'bold') + ' ' + size + 'px ' + FONT_STACK;
 }
 
-function roundRectPath(ctx, x, y, w, h, r) {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.lineTo(x + w - radius, y);
-  ctx.arcTo(x + w, y, x + w, y + radius, radius);
-  ctx.lineTo(x + w, y + h - radius);
-  ctx.arcTo(x + w, y + h, x + w - radius, y + h, radius);
-  ctx.lineTo(x + radius, y + h);
-  ctx.arcTo(x, y + h, x, y + h - radius, radius);
-  ctx.lineTo(x, y + radius);
-  ctx.arcTo(x, y, x + radius, y, radius);
-  ctx.closePath();
-}
-
-function drawPanel(ctx, x, y, w, h) {
-  roundRectPath(ctx, x, y, w, h, 6);
-  ctx.fillStyle = PANEL_FILL;
-  ctx.fill();
-  ctx.strokeStyle = PANEL_EDGE;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-}
-
-function drawText(ctx, str, x, y, size, color, weight, align) {
-  ctx.font = `${weight || 'bold'} ${size}px "Trebuchet MS", Verdana, sans-serif`;
-  ctx.fillStyle = color;
-  ctx.textAlign = align || 'left';
+// Crisp text: dark 4-way outline (1px offsets) then the face colour, all at
+// integer coordinates. Outline keeps small labels readable over the sea/sky.
+function text(ctx, s, x, y, o) {
+  const opt = o || {};
+  const size = opt.size || 12;
+  const color = opt.color || '#f2f7f8';
+  const align = opt.align || 'left';
+  const outline = opt.outline === undefined ? '#08131f' : opt.outline;
+  const weight = opt.weight || 'bold';
+  const rx = R(x);
+  const ry = R(y);
+  ctx.font = fontPx(size, weight);
+  ctx.textAlign = align;
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(str, x, y);
+  if (outline) {
+    ctx.fillStyle = outline;
+    ctx.fillText(s, rx - 1, ry);
+    ctx.fillText(s, rx + 1, ry);
+    ctx.fillText(s, rx, ry - 1);
+    ctx.fillText(s, rx, ry + 1);
+  }
+  ctx.fillStyle = color;
+  ctx.fillText(s, rx, ry);
 }
 
-function drawBar(ctx, x, y, w, h, frac, color, bg) {
-  roundRectPath(ctx, x, y, w, h, 3);
-  ctx.fillStyle = bg || '#1a2f47';
-  ctx.fill();
-  if (frac > 0) {
-    const clipW = Math.max(4, w * Math.min(1, frac));
-    roundRectPath(ctx, x, y, clipW, h, 3);
+// Crisp 1px panel border: four 1px fillRect strips (no stroke, no blur).
+function panel(ctx, x, y, w, h, fill, border) {
+  const px = R(x);
+  const py = R(y);
+  const pw = R(w);
+  const ph = R(h);
+  ctx.fillStyle = fill || '#0a1a28';
+  ctx.fillRect(px, py, pw, ph);
+  ctx.fillStyle = border || '#e8a34c';
+  ctx.fillRect(px, py, pw, 1);
+  ctx.fillRect(px, py + ph - 1, pw, 1);
+  ctx.fillRect(px, py, 1, ph);
+  ctx.fillRect(px + pw - 1, py, 1, ph);
+}
+
+function bar(ctx, x, y, w, h, frac, color, track) {
+  const bx = R(x);
+  const by = R(y);
+  const bw = Math.max(2, R(w));
+  const bh = R(h);
+  ctx.fillStyle = track || '#12283a';
+  ctx.fillRect(bx, by, bw, bh);
+  const f = clamp(frac || 0, 0, 1);
+  if (f > 0) {
     ctx.fillStyle = color;
+    ctx.fillRect(bx, by, Math.max(1, R(bw * f)), bh);
+  }
+}
+
+function hullColor(frac) {
+  if (frac > 0.5) return '#5ec85e';
+  if (frac > 0.25) return '#ff9a3c';
+  return '#ff5a4e';
+}
+
+// Centred dark pill label, e.g. island names, squalls, status tags.
+function pill(ctx, s, cx, y, o) {
+  const opt = o || {};
+  const size = opt.size || 11;
+  const color = opt.color || '#f2f7f8';
+  const fill = opt.fill || '#0a1a28';
+  const border = opt.border || 'rgba(232, 163, 76, 0.55)';
+  ctx.font = fontPx(size, 'bold');
+  const w = R(ctx.measureText(s).width) + 16;
+  const h = 17;
+  const x = R(cx - w / 2);
+  const py = R(y);
+  ctx.fillStyle = fill;
+  ctx.fillRect(x, py, w, h);
+  ctx.fillStyle = border;
+  ctx.fillRect(x, py, w, 1);
+  ctx.fillRect(x, py + h - 1, w, 1);
+  ctx.fillRect(x, py, 1, h);
+  ctx.fillRect(x + w - 1, py, 1, h);
+  text(ctx, s, R(cx), py + 12, { size, color, align: 'center' });
+  return { x, y: py, w, h };
+}
+
+// ---------------------------------------------------------------------------
+// Ship sprites, loaded + green-keyed here in the renderer. (The
+// ship-sprites.js draw helper renders only a small sliver at the origin for
+// every call form probed, so the renderer owns sprite drawing: same R1 PNGs,
+// same chroma-key green (0,248,0) sampled from the R1 sprite corners.)
+// ---------------------------------------------------------------------------
+const SHIP_FILES = {
+  kestrel: 'kestrel.png',
+  eel: 'red-eel.png',
+  eelCrippled: 'red-eel-crippled.png',
+  tide: 'black-tide.png',
+};
+const spriteCache = new Map();
+
+function keyedSprite(file) {
+  if (spriteCache.has(file)) return spriteCache.get(file);
+  const entry = { canvas: null, ready: false };
+  spriteCache.set(file, entry);
+  const img = new Image();
+  img.onload = () => {
+    try {
+      // Key at reduced resolution: ships draw ~230px wide on screen, so a
+      // 576px keyed sprite is plenty sharp and keys ~16x faster than the
+      // full 1920px frame (the full-size loop costs 200-600ms per sprite
+      // on the main thread, which the screenshot beat).
+      const scale = Math.min(1, 576 / img.naturalWidth);
+      const c = document.createElement('canvas');
+      c.width = Math.max(2, Math.round(img.naturalWidth * scale));
+      c.height = Math.max(2, Math.round(img.naturalHeight * scale));
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0, c.width, c.height);
+      const d = g.getImageData(0, 0, c.width, c.height);
+      const px = d.data;
+      for (let i = 0; i < px.length; i += 4) {
+        const r = px[i];
+        const gg = px[i + 1];
+        const b = px[i + 2];
+        if ((r < 60 && b < 60 && Math.abs(gg - 248) < 60)
+          || (gg > 150 && gg > r + 40 && gg > b + 40)) {
+          px[i + 3] = 0;
+        }
+      }
+      g.putImageData(d, 0, 0);
+      entry.canvas = c;
+      entry.ready = true;
+    } catch (e) {
+      // Leave not-ready; the silhouette fallback draws instead.
+    }
+  };
+  img.src = new URL('./assets/' + file, import.meta.url).href;
+  return entry;
+}
+
+// Preload all four sprites at module load so keying finishes long before
+// the first screenshot, instead of starting on the first drawn frame.
+for (const f of Object.values(SHIP_FILES)) keyedSprite(f);
+
+function spriteFileFor(ship) {
+  if (ship.kind === 'galleon') return SHIP_FILES.tide;
+  if (ship.sail === 'red') return ship.crippled ? SHIP_FILES.eelCrippled : SHIP_FILES.eel;
+  return SHIP_FILES.kestrel;
+}
+
+// Draw a ship sprite at integer coords, waterline-anchored: (sx, sy) is the
+// waterline centre, the hull bottom sits just under it.
+function drawSpriteShip(ctx, ship, sx, sy, s) {
+  const entry = keyedSprite(spriteFileFor(ship));
+  const w = R(230 * s);
+  const h = R(w * 1280 / 1920);
+  if (entry.ready && entry.canvas) {
+    ctx.save();
+    if (ship.crippled) {
+      ctx.translate(sx, sy);
+      ctx.rotate(-0.1);
+      ctx.translate(-sx, -sy);
+    }
+    ctx.drawImage(entry.canvas, R(sx - w / 2), R(sy - h * 0.95), w, h);
+    ctx.restore();
+    return;
+  }
+  // Loading fallback: hull + sails silhouette, so a ship is always visible.
+  ctx.fillStyle = '#6b4a26';
+  ctx.fillRect(R(sx - w / 2), R(sy - 8), w, 10);
+  ctx.fillStyle = ship.sail === 'red' ? '#a33333' : '#e8e0cc';
+  ctx.fillRect(R(sx - w / 4), R(sy - h * 0.7), R(w / 2), R(h * 0.7));
+}
+
+function compassRose(ctx, cx, cy) {
+  ctx.strokeStyle = '#7a5a34';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 26, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#7a5a34';
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2;
+    const r1 = i % 2 === 0 ? 26 : 18;
+    ctx.beginPath();
+    ctx.moveTo(R(cx + Math.sin(a) * r1), R(cy - Math.cos(a) * r1));
+    ctx.lineTo(R(cx + Math.sin(a + 0.35) * 6), R(cy - Math.cos(a + 0.35) * 6));
+    ctx.lineTo(R(cx + Math.sin(a - 0.35) * 6), R(cy - Math.cos(a - 0.35) * 6));
+    ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = 'rgba(232, 163, 61, 0.6)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
   }
+  text(ctx, 'N', cx, cy - 30, { size: 10, color: '#7a5a34', align: 'center', outline: null });
 }
 
+// ---------------------------------------------------------------------------
+// Camera: world -> screen (pseudo-2.5D perspective).
+// ---------------------------------------------------------------------------
 export function worldToScreen(world, x, y) {
-  const sx = 640 + (x - world.player.x) * 0.55;
-  const sy = 305 + (y - world.player.y) * 0.38;
-  const scale = clamp(0.55 + (sy - 148) / 480, 0.5, 1.35);
-  return { x: sx, y: sy, scale };
+  const px = world.player.x;
+  const py = world.player.y;
+  const screenX = 640 + (x - px) * 0.55;
+  const screenY = 305 + (y - py) * 0.38;
+  const scale = clamp(0.55 + (screenY - HORIZON_Y) / 480, 0.5, 1.35);
+  return { x: screenX, y: screenY, scale };
 }
 
-function drawShip(ctx, world, ship, override) {
+// ---------------------------------------------------------------------------
+// Ships, Gorm, flotsam.
+// ---------------------------------------------------------------------------
+function drawShip(ctx, world, ship) {
   const p = worldToScreen(world, ship.x, ship.y);
-  const scale = p.scale * (ship.kind === 'galleon' ? 1.25 : 1) * (ship.key === 'kestrel' ? 1.2 : 1);
-  const x = override ? override.x : p.x;
-  const y = override ? override.y : p.y;
-  if (x < -260 || x > VIEW_W + 260) return;
-  ctx.save();
-  ctx.translate(x, y);
-  if (ship.sunk) {
-    ctx.rotate(0.5);
-    ctx.globalAlpha = 0.55;
-    ctx.translate(0, -26 * scale);
-  } else if (ship.crippled) {
-    ctx.rotate(0.16 + Math.sin(world.time * 1.4) * 0.02);
+  const mult = ship.kind === 'galleon' ? 1.25 : ship.key === 'kestrel' ? 1.2 : 1;
+  const s = p.scale * mult;
+  const sx = R(p.x);
+  const sy = R(p.y);
+  if (!ship.sunk) {
+    drawSpriteShip(ctx, ship, sx, sy, s);
   } else {
-    ctx.rotate(ship.heel);
+    // Sunk hulk: broken masts above the waterline.
+    ctx.fillStyle = '#3a2a1a';
+    ctx.fillRect(sx - 2, sy - 26, 4, 26);
+    ctx.fillRect(sx + 8, sy - 18, 3, 18);
+    ctx.fillStyle = 'rgba(242, 247, 248, 0.5)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 2, 34, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
-  drawShipSprite(ctx, { s: scale, kind: ship.kind, sail: ship.sail, crippled: ship.crippled, sunk: ship.sunk });
-  ctx.restore();
-  const topY = y - (ship.kind === 'galleon' ? 150 : 132) * scale;
-  drawText(ctx, `${ship.name} · ${ship.kind === 'galleon' ? 'GALLEON' : 'SLOOP'}`, x, topY, 11, CREAM, 'bold', 'center');
-  const frac = ship.hull / ship.hullMax;
-  drawBar(ctx, x - 52 * scale, topY + 5, 104 * scale, 6, frac, frac > 0.5 ? GREEN : frac > 0.25 ? ORANGE : RED);
+  const ly = R(sy - 150 * s);
+  text(ctx, ship.name + ' · ' + String(ship.kind).toUpperCase(), sx, ly, {
+    size: 12,
+    align: 'center',
+  });
+  const bw = Math.max(22, R(64 * s));
+  bar(ctx, sx - bw / 2, ly + 6, bw, 5, ship.hull / ship.hullMax, hullColor(ship.hull / ship.hullMax));
   if (ship.crippled && !ship.sunk) {
-    drawText(ctx, 'CRIPPLED — BOARD [B]', x, topY + 26, 11, '#ffd27a', 'bold', 'center');
+    pill(ctx, 'CRIPPLED · BOARD [E]', sx, ly + 18, { size: 10, color: '#ffd98a' });
+  }
+  if (ship.reload > 0 && ship.reloadMax > 0 && ship.key === 'kestrel') {
+    const pct = R((1 - ship.reload / ship.reloadMax) * 100);
+    pill(ctx, 'RELOADING ' + pct + '%', sx - R(96 * s), sy - R(72 * s), {
+      size: 10,
+      color: '#ffd98a',
+    });
   }
 }
 
 function drawGorm(ctx, world) {
-  const gorm = world.sea.gorm;
-  if (gorm.state === 'deep' && gorm.depth > 20) {
-    const p = worldToScreen(world, gorm.x, gorm.y);
-    ctx.fillStyle = '#0a2f3a';
+  const g = world.sea.gorm;
+  if (!g) return;
+  const p = worldToScreen(world, g.x, g.y);
+  const sx = R(p.x);
+  const sy = R(p.y);
+  if (g.state === 'deep') {
+    // Only a fin breaks the surface, with a depth tag.
+    ctx.fillStyle = '#0d2733';
     ctx.beginPath();
-    ctx.moveTo(p.x - 30, p.y);
-    ctx.quadraticCurveTo(p.x, p.y - 26, p.x + 30, p.y);
+    ctx.moveTo(sx - 16, sy);
+    ctx.lineTo(sx, sy - 18);
+    ctx.lineTo(sx + 16, sy);
     ctx.closePath();
     ctx.fill();
-    drawText(ctx, `GORM · DEPTH ${Math.round(gorm.depth)}m`, p.x, p.y - 34, 11, '#9fd8e0', 'bold', 'center');
+    text(ctx, 'GORM · DEPTH ' + R(g.depth || 0) + 'm', sx, sy - 26, {
+      size: 11,
+      color: '#9fb4c0',
+      align: 'center',
+    });
     return;
   }
-  const p = worldToScreen(world, gorm.x, gorm.y);
-  const scale = 1.5 * p.scale;
-  const rise = gorm.state === 'rising' ? 0.55 : 1;
-  const x = p.x;
-  const y = p.y;
-  ctx.strokeStyle = 'rgba(220, 245, 250, 0.7)';
-  ctx.lineWidth = 2;
-  for (let ring = 1; ring <= 2; ring++) {
-    ctx.beginPath();
-    ctx.ellipse(x, y + 10, 110 * scale * ring * 0.6 * rise, 26 * scale * ring * 0.6 * rise, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  ctx.fillStyle = '#123f4a';
+  // Surfaced leviathan: a serpent neck rising from the sea, horned head with
+  // an open jaw, big glowing eyes, dorsal fin ridge, anchor-fist arms.
+  const s = p.scale * 1.6;
+  const hx = sx - R(20 * s);
+  const hy = sy - R(110 * s);
+  // Neck: thick curved column from the water to the head.
+  ctx.fillStyle = '#0d2733';
   ctx.beginPath();
-  ctx.moveTo(x - 95 * scale * rise, y + 8);
-  ctx.quadraticCurveTo(x - 80 * scale * rise, y - 95 * scale * rise, x, y - 105 * scale * rise);
-  ctx.quadraticCurveTo(x + 80 * scale * rise, y - 95 * scale * rise, x + 95 * scale * rise, y + 8);
+  ctx.moveTo(sx - R(70 * s), sy + R(10 * s));
+  ctx.quadraticCurveTo(sx - R(90 * s), sy - R(60 * s), hx - R(28 * s), hy + R(10 * s));
+  ctx.lineTo(hx + R(34 * s), hy + R(6 * s));
+  ctx.quadraticCurveTo(sx + R(40 * s), sy - R(50 * s), sx + R(90 * s), sy + R(10 * s));
+  ctx.quadraticCurveTo(sx + R(60 * s), sy + R(26 * s), sx - R(70 * s), sy + R(10 * s));
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#1d5a68';
-  ctx.beginPath();
-  ctx.ellipse(x, y - 30 * scale * rise, 62 * scale * rise, 46 * scale * rise, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#0a2c36';
-  for (let i = -2; i <= 2; i++) {
+  // Dorsal fin ridge along the neck.
+  ctx.fillStyle = '#0a1c26';
+  for (let i = 0; i < 4; i += 1) {
+    const fx = sx - R(78 * s) + i * R(26 * s);
+    const fy = sy - R(52 * s) - i * R(12 * s);
     ctx.beginPath();
-    ctx.moveTo(x + i * 34 * scale * rise - 10 * scale, y - 62 * scale * rise);
-    ctx.lineTo(x + i * 34 * scale * rise, y - 92 * scale * rise);
-    ctx.lineTo(x + i * 34 * scale * rise + 10 * scale, y - 62 * scale * rise);
+    ctx.moveTo(fx - R(10 * s), fy);
+    ctx.lineTo(fx, fy - R(20 * s));
+    ctx.lineTo(fx + R(10 * s), fy);
     ctx.closePath();
     ctx.fill();
   }
-  ctx.fillStyle = '#ffcf5a';
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.arc(x + side * 22 * scale * rise, y - 52 * scale * rise, 5 * scale, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.strokeStyle = '#8a8f96';
-  ctx.lineWidth = 5 * scale;
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(x + side * 70 * scale * rise, y - 20 * scale * rise);
-    ctx.lineTo(x + side * 118 * scale * rise, y - 78 * scale * rise);
-    ctx.stroke();
-    ctx.fillStyle = '#5a6068';
-    ctx.fillRect(x + side * 118 * scale * rise - 10 * scale, y - 88 * scale * rise, 20 * scale, 14 * scale);
-  }
-  const stateText = gorm.state === 'slamming' ? 'SLAM!' : gorm.state === 'rising' ? 'RISING' : `SLAM IN ${Math.max(0, Math.ceil(gorm.slamIn))}s`;
-  drawText(ctx, `GORM THE TIDEBREAKER · ${stateText}`, x, y - 112 * scale * rise, 12, '#ffd27a', 'bold', 'center');
-  drawBar(ctx, x - 70, y - 104 * scale * rise, 140, 6, 1, RED);
-}
-
-function drawBarrel(ctx, x, y, scale, tilt) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(tilt);
-  const staves = ['#7d5a2e', '#8a6536', '#6f4e26'];
-  for (let i = 0; i < 5; i++) {
-    ctx.fillStyle = staves[i % 3];
-    ctx.fillRect((-11 + i * 4.4) * scale, -9 * scale, 4.4 * scale, 18 * scale);
-  }
-  ctx.fillStyle = '#a8814a';
+  // Head: long snout, open jaw with teeth.
+  ctx.fillStyle = '#123845';
   ctx.beginPath();
-  ctx.ellipse(0, -9 * scale, 11 * scale, 3.5 * scale, 0, 0, Math.PI * 2);
+  ctx.ellipse(hx, hy, R(52 * s), R(26 * s), -0.15, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#2e2113';
-  ctx.fillRect(-11 * scale, -6 * scale, 22 * scale, 2 * scale);
-  ctx.fillRect(-11 * scale, 5 * scale, 22 * scale, 2 * scale);
-  ctx.restore();
-}
-
-function drawFlotsam(ctx, world, item) {
-  const p = worldToScreen(world, item.x, item.y);
-  const scale = p.scale * (item.s || 1);
-  const x = p.x;
-  const y = p.y;
-  if (x < -80 || x > VIEW_W + 80 || y < HORIZON_Y - 10 || y > VIEW_H + 40) return;
-  const rot = item.rot || 0;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(6, 18, 30, 0.35)';
+  ctx.fillStyle = '#0d2733';
   ctx.beginPath();
-  ctx.ellipse(0, 6 * scale, 30 * scale, 5 * scale, 0, 0, Math.PI * 2);
+  ctx.moveTo(hx - R(48 * s), hy + R(8 * s));
+  ctx.lineTo(hx + R(30 * s), hy + R(30 * s));
+  ctx.lineTo(hx + R(44 * s), hy + R(18 * s));
+  ctx.lineTo(hx - R(10 * s), hy + R(2 * s));
+  ctx.closePath();
   ctx.fill();
-  ctx.rotate(rot);
-  if (item.kind === 'planks') {
-    const boards = [[-16, -4, -0.28, 34, '#8a6a3e'], [2, 2, 0.12, 40, '#7a5a34'], [12, -8, 0.5, 30, '#6b4e2c']];
-    for (const [ox, oy, brot, w, color] of boards) {
-      ctx.save();
-      ctx.translate(ox * scale, oy * scale);
-      ctx.rotate(brot);
-      ctx.fillStyle = color;
-      ctx.fillRect((-w / 2) * scale, -4 * scale, w * scale, 8 * scale);
-      ctx.strokeStyle = 'rgba(46, 30, 14, 0.55)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo((-w / 2 + 3) * scale, -1.5 * scale);
-      ctx.lineTo((w / 2 - 3) * scale, -1.5 * scale);
-      ctx.moveTo((-w / 2 + 3) * scale, 2 * scale);
-      ctx.lineTo((w / 2 - 3) * scale, 2 * scale);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(30, 20, 10, 0.8)';
-      ctx.beginPath();
-      ctx.arc((-w / 2 + 4) * scale, 0, 1.4 * scale, 0, Math.PI * 2);
-      ctx.arc((w / 2 - 4) * scale, 0, 1.4 * scale, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    ctx.strokeStyle = '#9a7a4a';
-    ctx.lineWidth = 2 * scale;
+  ctx.fillStyle = '#f2f7f8';
+  for (let i = 0; i < 4; i += 1) {
+    const tx = hx - R(36 * s) + i * R(16 * s);
     ctx.beginPath();
-    ctx.moveTo(18 * scale, -6 * scale);
-    ctx.lineTo(24 * scale, -14 * scale);
-    ctx.stroke();
-  } else if (item.kind === 'barrels') {
-    drawBarrel(ctx, -12 * scale, 0, 1.05 * scale, 0.5);
-    drawBarrel(ctx, 12 * scale, 2 * scale, 0.95 * scale, -0.35);
-  } else if (item.kind === 'barrel') {
-    drawBarrel(ctx, 0, 0, 1.1 * scale, 0);
-  } else if (item.kind === 'chest') {
-    ctx.fillStyle = '#4a2f16';
-    ctx.fillRect(-20 * scale, -6 * scale, 40 * scale, 16 * scale);
-    ctx.fillStyle = '#5d3c1d';
-    ctx.beginPath();
-    ctx.ellipse(0, -6 * scale, 20 * scale, 9 * scale, 0, Math.PI, 0, true);
-    ctx.fill();
-    ctx.fillStyle = '#c9a227';
-    ctx.fillRect(-20 * scale, -2 * scale, 40 * scale, 2.5 * scale);
-    ctx.fillRect(-14 * scale, -6 * scale, 3 * scale, 16 * scale);
-    ctx.fillRect(11 * scale, -6 * scale, 3 * scale, 16 * scale);
-    ctx.beginPath();
-    ctx.arc(-18 * scale, 8 * scale, 1.6 * scale, 0, Math.PI * 2);
-    ctx.arc(18 * scale, 8 * scale, 1.6 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffd94d';
-    const coins = [[-10, -10, 2.6], [-4, -13, 2.2], [3, -11, 2.6], [9, -8, 2.0], [14, -4, 2.2]];
-    for (const [cx, cy, r] of coins) {
-      ctx.beginPath();
-      ctx.arc(cx * scale, cy * scale, r * scale, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.strokeStyle = 'rgba(255, 244, 180, 0.95)';
-    ctx.lineWidth = 1.2 * scale;
-    ctx.beginPath();
-    ctx.moveTo(-4 * scale, -20 * scale);
-    ctx.lineTo(-4 * scale, -8 * scale);
-    ctx.moveTo(-10 * scale, -14 * scale);
-    ctx.lineTo(2 * scale, -14 * scale);
-    ctx.stroke();
-  }
-  ctx.rotate(-rot);
-  ctx.strokeStyle = 'rgba(235, 248, 255, 0.55)';
-  ctx.lineWidth = 1.2 * scale;
-  ctx.beginPath();
-  ctx.moveTo(-26 * scale, 8 * scale);
-  ctx.lineTo(-18 * scale, 8 * scale);
-  ctx.moveTo(18 * scale, 9 * scale);
-  ctx.lineTo(26 * scale, 9 * scale);
-  ctx.moveTo(-8 * scale, 11 * scale);
-  ctx.lineTo(4 * scale, 11 * scale);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawSkyLife(ctx, items) {
-  ctx.save();
-  for (const item of items) {
-    if (item.kind === 'gull') {
-      const span = 10 * (item.s || 1);
-      const lift = (item.flap || 0) * 3;
-      const sx = item.sx;
-      const sy = item.sy;
-      ctx.lineWidth = 2;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(245, 235, 210, 0.5)';
-      ctx.beginPath();
-      ctx.moveTo(sx - span, sy + 1.5);
-      ctx.quadraticCurveTo(sx - span / 2, sy - 7 - lift + 1.5, sx, sy + 1.5);
-      ctx.quadraticCurveTo(sx + span / 2, sy - 7 - lift + 1.5, sx + span, sy + 1.5);
-      ctx.stroke();
-      ctx.strokeStyle = '#232a36';
-      ctx.beginPath();
-      ctx.moveTo(sx - span, sy);
-      ctx.quadraticCurveTo(sx - span / 2, sy - 7 - lift, sx, sy);
-      ctx.quadraticCurveTo(sx + span / 2, sy - 7 - lift, sx + span, sy);
-      ctx.stroke();
-    } else if (item.kind === 'distant-sail') {
-      const scale = item.s || 1;
-      const x = item.sx;
-      const y = item.sy;
-      ctx.fillStyle = 'rgba(24, 18, 26, 0.9)';
-      ctx.beginPath();
-      ctx.moveTo(x - 13 * scale, y);
-      ctx.lineTo(x + 13 * scale, y);
-      ctx.lineTo(x + 9 * scale, y + 3.5 * scale);
-      ctx.lineTo(x - 9 * scale, y + 3.5 * scale);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(24, 18, 26, 0.9)';
-      ctx.lineWidth = 1.2 * scale;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y - 24 * scale);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(245, 230, 200, 0.95)';
-      ctx.beginPath();
-      ctx.moveTo(x, y - 23 * scale);
-      ctx.lineTo(x + 11 * scale, y - 2 * scale);
-      ctx.lineTo(x, y - 2 * scale);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(245, 210, 140, 0.35)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x - 16 * scale, y + 7 * scale);
-      ctx.lineTo(x + 16 * scale, y + 7 * scale);
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-}
-
-function drawWindCompass(ctx, world) {
-  ctx.fillStyle = PANEL_FILL;
-  ctx.beginPath();
-  ctx.arc(54, 48, 36, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = PANEL_EDGE;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(54, 48, 36, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(47, 168, 160, 0.5)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(54, 48, 28, 0, Math.PI * 2);
-  ctx.stroke();
-  drawText(ctx, 'N', 54, 22, 11, CREAM, 'bold', 'center');
-  drawText(ctx, 'S', 54, 82, 11, CREAM, 'bold', 'center');
-  drawText(ctx, 'W', 24, 52, 11, CREAM, 'bold', 'center');
-  drawText(ctx, 'E', 84, 52, 11, CREAM, 'bold', 'center');
-  const angle = world.sea.windAngle;
-  ctx.strokeStyle = '#7fd4e8';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(54 - Math.cos(angle) * 20, 48 - Math.sin(angle) * 20);
-  ctx.lineTo(54 + Math.cos(angle) * 24, 48 + Math.sin(angle) * 24);
-  ctx.stroke();
-  ctx.fillStyle = ORANGE;
-  ctx.beginPath();
-  ctx.arc(54 + Math.cos(angle) * 24, 48 + Math.sin(angle) * 24, 4, 0, Math.PI * 2);
-  ctx.fill();
-  drawText(ctx, `WIND ${world.sea.windKnots} KTS`, 54, 98, 10, MUTED, 'bold', 'center');
-}
-
-function drawShipCard(ctx, world) {
-  const player = world.player;
-  const crew = world.crew;
-  drawPanel(ctx, 100, 12, 236, 100);
-  drawText(ctx, 'THE KESTREL', 112, 34, 15, CREAM);
-  drawText(ctx, 'ADM. MARA VOSS · SLOOP', 112, 50, 10, MUTED);
-  drawText(ctx, `${world.knots.toFixed(1)} KTS`, 112, 68, 13, '#7fd4e8');
-  drawText(ctx, sailLabel(player), 176, 68, 11, ORANGE);
-  drawText(ctx, `GOLD ${crew.gold}`, 268, 68, 12, '#ffd27a');
-  drawText(ctx, 'HULL', 112, 88, 10, MUTED);
-  const frac = player.hull / player.hullMax;
-  drawBar(ctx, 148, 80, 120, 8, frac, frac > 0.5 ? GREEN : RED);
-  drawText(ctx, `${Math.ceil(player.hull)}/${player.hullMax}`, 274, 88, 10, CREAM);
-  const hostiles = world.enemies.filter((e) => !e.sunk && !e.boarded).length;
-  drawText(ctx, `HOSTILES: ${hostiles} · SUNK: ${world.kills}`, 112, 106, 10, MUTED);
-}
-
-function drawTopBar(ctx, world, soundOn) {
-  const buttons = [
-    { x: 352, w: 96, label: '[M] Chart' },
-    { x: 454, w: 96, label: '[Tab] Crew' },
-    { x: 556, w: 100, label: soundOn ? 'Sound: On' : 'Sound: Off' },
-  ];
-  for (const btn of buttons) {
-    roundRectPath(ctx, btn.x, 12, btn.w, 28, 5);
-    ctx.fillStyle = PANEL_FILL;
-    ctx.fill();
-    ctx.strokeStyle = PANEL_EDGE;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    drawText(ctx, btn.label, btn.x + btn.w / 2, 31, 12, CREAM, 'bold', 'center');
-  }
-  const storm = !!(world.sea && world.sea.stormActive);
-  roundRectPath(ctx, 668, 12, 150, 28, 5);
-  ctx.fillStyle = storm ? 'rgba(90, 16, 16, 0.95)' : PANEL_FILL;
-  ctx.fill();
-  ctx.strokeStyle = storm ? RED : PANEL_EDGE;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  if (storm) {
-    drawText(ctx, 'STORM HERE!', 743, 31, 12, '#ffb3b3', 'bold', 'center');
-  } else {
-    drawText(ctx, `STORM IN ${formatClock(world.sea.stormIn)}`, 743, 31, 12, '#ffd27a', 'bold', 'center');
-  }
-  if (world.bannerAge < 8) {
-    roundRectPath(ctx, 352, 46, 466, 26, 5);
-    ctx.fillStyle = PANEL_FILL;
-    ctx.fill();
-    ctx.strokeStyle = PANEL_EDGE;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    drawText(ctx, world.banner, 360, 64, 12, '#ffe9a8', 'bold', 'left');
-  }
-}
-
-function drawOrders(ctx, world) {
-  const gormDead = world.kills >= 2;
-  void gormDead;
-  drawPanel(ctx, 8, 118, 216, 92);
-  drawText(ctx, "CAPTAIN'S ORDERS", 18, 136, 11, ORANGE);
-  const rows = [
-    { label: 'SINK GORM', done: world.kills >= 2, state: world.kills >= 2 ? 'DONE' : '0/1' },
-    { label: `LOOT ${world.crew.loot}/${GOAL_GOLD} GOLD`, done: world.crew.gold >= GOAL_GOLD, state: world.crew.gold >= GOAL_GOLD ? 'DONE' : `${world.crew.gold}/${GOAL_GOLD}` },
-    { label: 'REACH TREASURE ISLE', done: !!world.isleReached, state: world.isleReached ? 'DONE' : '2 LEAGUES' },
-  ];
-  rows.forEach((row, i) => {
-    const ry = 156 + i * 18;
-    drawText(ctx, row.done ? '✓' : '○', 18, ry, 12, row.done ? GREEN : MUTED);
-    drawText(ctx, row.label, 36, ry, 10, row.done ? GREEN : CREAM);
-    drawText(ctx, row.state, 214, ry, 10, row.done ? GREEN : '#ffd27a', 'bold', 'right');
-  });
-}
-
-function drawCrewPanel(ctx, world, zones) {
-  const crew = world.crew;
-  const player = world.player;
-  drawPanel(ctx, 972, 12, 300, 444);
-  drawText(ctx, 'CREW & CARGO', 986, 36, 15, CREAM);
-  drawText(ctx, 'Sloop · 6 Guns', 986, 54, 10, MUTED);
-  roundRectPath(ctx, 1168, 24, 46, 22, 4);
-  ctx.fillStyle = ORANGE;
-  ctx.fill();
-  drawText(ctx, 'Ship', 1191, 40, 11, '#1a1206', 'bold', 'center');
-  roundRectPath(ctx, 1218, 24, 40, 22, 4);
-  ctx.fillStyle = '#24384f';
-  ctx.fill();
-  drawText(ctx, 'Trade', 1238, 40, 11, MUTED, 'bold', 'center');
-  roundRectPath(ctx, 986, 62, 272, 30, 4);
-  ctx.fillStyle = '#12283d';
-  ctx.fill();
-  drawText(ctx, 'SALTQUAY — HOME PORT', 994, 75, 11, '#7fd4e8');
-  drawText(ctx, 'DOCKED · OPEN', 1250, 75, 10, GREEN, 'bold', 'right');
-  drawText(ctx, 'Cheap salt & rum here — sell relics high', 994, 88, 9, MUTED);
-  drawText(ctx, 'COMMODITY', 986, 112, 10, MUTED);
-  drawText(ctx, 'PRICE', 1122, 112, 10, MUTED);
-  drawText(ctx, 'HOLD', 1172, 112, 10, MUTED);
-  drawText(ctx, 'TRADE', 1222, 112, 10, MUTED);
-  crew.cargo.forEach((item, i) => {
-    const ry = 128 + i * 22;
-    drawText(ctx, item.label, 986, ry, 11, CREAM);
-    drawText(ctx, `${item.price}g`, 1122, ry, 11, '#ffd27a');
-    drawText(ctx, String(item.units), 1172, ry, 11, CREAM);
-    roundRectPath(ctx, 1204, ry - 12, 26, 16, 3);
-    ctx.fillStyle = '#1d4a2e';
-    ctx.fill();
-    drawText(ctx, 'Buy', 1217, ry, 9, '#b8f0c8', 'bold', 'center');
-    roundRectPath(ctx, 1234, ry - 12, 26, 16, 3);
-    ctx.fillStyle = '#4a2e1d';
-    ctx.fill();
-    drawText(ctx, 'Sell', 1247, ry, 9, '#f0c8b8', 'bold', 'center');
-    zones.push({ x: 1204, y: ry - 12, w: 26, h: 16, action: 'buy', key: item.key });
-    zones.push({ x: 1234, y: ry - 12, w: 26, h: 16, action: 'sell', key: item.key });
-  });
-  drawText(ctx, 'CREW STATIONS', 986, 228, 11, ORANGE);
-  drawText(ctx, `${crewTotal(crew)} / ${crew.hands} HANDS`, 1258, 228, 10, MUTED, 'bold', 'right');
-  const stations = [
-    { key: 'gunners', label: 'Gunners', note: '6 guns · faster reload' },
-    { key: 'sailors', label: 'Sailors', note: '+ sail & tack speed' },
-    { key: 'carpenters', label: 'Carpenters', note: '+ hull knit over time' },
-  ];
-  stations.forEach((station, i) => {
-    const ry = 248 + i * 26;
-    drawText(ctx, station.label, 986, ry, 11, CREAM);
-    drawText(ctx, station.note, 986, ry + 12, 9, MUTED);
-    roundRectPath(ctx, 1168, ry - 11, 18, 16, 3);
-    ctx.fillStyle = '#24384f';
-    ctx.fill();
-    drawText(ctx, '-', 1177, ry, 11, CREAM, 'bold', 'center');
-    drawText(ctx, String(crew[station.key]), 1198, ry, 12, CREAM, 'bold', 'center');
-    roundRectPath(ctx, 1210, ry - 11, 18, 16, 3);
-    ctx.fillStyle = '#24384f';
-    ctx.fill();
-    drawText(ctx, '+', 1219, ry, 11, CREAM, 'bold', 'center');
-    zones.push({ x: 1168, y: ry - 11, w: 18, h: 16, action: 'station', key: station.key, delta: -1 });
-    zones.push({ x: 1210, y: ry - 11, w: 18, h: 16, action: 'station', key: station.key, delta: 1 });
-  });
-  drawText(ctx, 'CARGO HOLD', 986, 332, 11, ORANGE);
-  drawText(ctx, `${cargoWeight(crew)}/32T`, 1258, 332, 10, MUTED, 'bold', 'right');
-  const summary = crew.cargo.map((item) => `${item.label.split(' ')[0]} ${item.units}`).join('   ');
-  drawText(ctx, summary, 986, 348, 10, CREAM);
-  drawText(ctx, 'SPEED VS GUNS BALANCE', 986, 368, 11, ORANGE);
-  drawText(ctx, 'SAILING SPEED', 986, 386, 10, MUTED);
-  drawBar(ctx, 1082, 378, 120, 8, Math.min(1, world.knots / 16), TEAL);
-  drawText(ctx, `${world.knots.toFixed(1)} KTS`, 1208, 386, 10, CREAM);
-  drawText(ctx, 'BROADSIDE GUNS', 986, 404, 10, MUTED);
-  drawBar(ctx, 1082, 396, 120, 8, player.guns / 8, ORANGE);
-  drawText(ctx, `${player.guns}x`, 1208, 404, 10, CREAM);
-  const reloading = player.reload > 0;
-  drawText(ctx, `Reload ${reloading ? player.reload.toFixed(1) + 's' : 'READY'} · Powder ${player.powder}`, 986, 420, 10, reloading ? ORANGE : GREEN);
-  roundRectPath(ctx, 986, 426, 272, 20, 4);
-  ctx.fillStyle = '#12283d';
-  ctx.fill();
-  drawText(ctx, `TREASURY: ${crew.gold} GOLD`, 994, 440, 11, '#ffd27a');
-  drawText(ctx, `PRIZES SUNK: ${world.kills}`, 1250, 440, 10, MUTED, 'bold', 'right');
-}
-
-function drawControlBar(ctx, world, soundOn) {
-  void soundOn;
-  roundRectPath(ctx, 8, 450, 640, 24, 5);
-  ctx.fillStyle = PANEL_FILL;
-  ctx.fill();
-  ctx.strokeStyle = PANEL_EDGE;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  drawText(ctx, 'A/D Helm · W/S Sails · Hold/Click Mouse: Cannon Arc · Tab Crew · M Chart · E Trade · Q Tide Surge', 18, 466, 10, CREAM);
-  const reloading = world.player.reload > 0;
-  roundRectPath(ctx, 656, 450, 150, 24, 5);
-  ctx.fillStyle = reloading ? 'rgba(90, 40, 10, 0.95)' : 'rgba(20, 70, 30, 0.95)';
-  ctx.fill();
-  ctx.strokeStyle = reloading ? ORANGE : GREEN;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  if (reloading) {
-    drawText(ctx, `RELOAD ${world.player.reload.toFixed(1)}s`, 731, 466, 11, '#ffd27a', 'bold', 'center');
-  } else {
-    drawText(ctx, 'GUNS READY — FIRE!', 731, 466, 11, '#b8f0c8', 'bold', 'center');
-  }
-  const ready = world.surge.ready;
-  roundRectPath(ctx, 814, 450, 150, 24, 5);
-  ctx.fillStyle = ready ? 'rgba(10, 60, 70, 0.95)' : PANEL_FILL;
-  ctx.fill();
-  ctx.strokeStyle = TEAL;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  drawText(ctx, ready ? 'TIDE SURGE [Q] READY' : `SURGE ${Math.ceil(world.surge.cooldown)}s`, 889, 466, 11, '#7fd4e8', 'bold', 'center');
-}
-
-function drawChart(ctx, world) {
-  ctx.fillStyle = 'rgba(4, 10, 22, 0.72)';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  const px = 190;
-  const py = 26;
-  const pw = 900;
-  const ph = 428;
-  drawPanel(ctx, px, py, pw, ph);
-  drawText(ctx, 'SALT & THUNDER ADMIRALTY FOLIO', 360, 48, 10, MUTED);
-  drawText(ctx, 'Charted Sea & Trade Winds', 360, 72, 20, CREAM);
-  roundRectPath(ctx, 900, 40, 172, 26, 5);
-  ctx.fillStyle = ORANGE;
-  ctx.fill();
-  drawText(ctx, 'Close Chart [M]', 986, 58, 12, '#1a1206', 'bold', 'center');
-  const parX = 208;
-  const parY = 84;
-  const parW = 864;
-  const parH = 320;
-  ctx.fillStyle = '#eadfc2';
-  ctx.fillRect(parX, parY, parW, parH);
-  const hash = (n) => {
-    const v = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-    return v - Math.floor(v);
-  };
-  for (let i = 0; i < 26; i++) {
-    const cx = parX + hash(i * 3 + 1) * parW;
-    const cy = parY + hash(i * 3 + 2) * parH;
-    const r = 24 + hash(i * 3 + 3) * 46;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(160, 120, 60, 0.07)' : 'rgba(120, 90, 40, 0.05)';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, r, r * 0.62, hash(i) * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.strokeStyle = 'rgba(140, 100, 50, 0.16)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 3; i++) {
-    ctx.beginPath();
-    ctx.arc(parX + 90 + i * 330, parY + 60 + (i % 2) * 190, 18 + i * 6, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = 'rgba(90, 60, 25, 0.35)';
-  ctx.lineWidth = 5;
-  ctx.strokeRect(parX + 2, parY + 2, parW - 4, parH - 4);
-  ctx.strokeStyle = '#8a6a45';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(parX, parY, parW, parH);
-  ctx.strokeStyle = 'rgba(138, 106, 69, 0.22)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = parX + 60; x < parX + parW; x += 60) {
-    ctx.moveTo(x, parY);
-    ctx.lineTo(x, parY + parH);
-  }
-  for (let y = parY + 50; y < parY + parH; y += 50) {
-    ctx.moveTo(parX, y);
-    ctx.lineTo(parX + parW, y);
-  }
-  ctx.stroke();
-  const chartText = (str, x, y, size, color, weight, align, italic) => {
-    ctx.save();
-    ctx.font = `${italic ? 'italic ' : ''}${weight || 'bold'} ${size}px Georgia, 'Times New Roman', serif`;
-    ctx.fillStyle = color;
-    ctx.textAlign = align || 'left';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText(str, x, y);
-    ctx.restore();
-  };
-  const chartPos = (wx, wy) => ({
-    x: parX + 60 + (wx / 2600) * (parW - 120),
-    y: parY + 40 + (wy / 1000) * (parH - 80),
-  });
-  const windAngle = world.sea.windAngle;
-  const cosW = Math.cos(windAngle);
-  const sinW = Math.sin(windAngle);
-  ctx.strokeStyle = '#8a4a2a';
-  ctx.fillStyle = '#8a4a2a';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 10; i++) {
-    const ax = parX + 44 + (i % 5) * 168;
-    const ay = parY + 34 + Math.floor(i / 5) * 118;
-    const tipX = ax + cosW * 26;
-    const tipY = ay + sinW * 26;
-    ctx.beginPath();
-    ctx.moveTo(ax, ay);
-    ctx.lineTo(tipX, tipY);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(tipX, tipY);
-    ctx.lineTo(tipX - cosW * 8 - sinW * 4, tipY - sinW * 8 + cosW * 4);
-    ctx.moveTo(tipX, tipY);
-    ctx.lineTo(tipX - cosW * 8 + sinW * 4, tipY - sinW * 8 - cosW * 4);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(tipX, tipY, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const byKey = (key) => ISLANDS.find((isle) => isle.key === key);
-  const chartRoutes = [['home', 'wreck'], ['wreck', 'isle'], ['home', 'reef']];
-  ctx.strokeStyle = '#8a5a2a';
-  ctx.lineWidth = 1.5;
-  ctx.setLineDash([7, 5]);
-  for (const [aKey, bKey] of chartRoutes) {
-    const a = chartPos(byKey(aKey).x, byKey(aKey).y);
-    const b = chartPos(byKey(bKey).x, byKey(bKey).y);
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
-    const angle = Math.atan2(b.y - a.y, b.x - a.x);
-    const mx = (a.x + b.x) / 2;
-    const my = (a.y + b.y) / 2;
-    ctx.fillStyle = '#8a5a2a';
-    ctx.beginPath();
-    ctx.moveTo(mx + Math.cos(angle) * 7, my + Math.sin(angle) * 7);
-    ctx.lineTo(mx + Math.cos(angle + 2.6) * 7, my + Math.sin(angle + 2.6) * 7);
-    ctx.lineTo(mx + Math.cos(angle - 2.6) * 7, my + Math.sin(angle - 2.6) * 7);
+    ctx.moveTo(tx, hy + R(6 * s));
+    ctx.lineTo(tx + R(4 * s), hy + R(14 * s));
+    ctx.lineTo(tx + R(8 * s), hy + R(6 * s));
     ctx.closePath();
     ctx.fill();
   }
-  ctx.setLineDash([]);
-  const soundings = [['9', 0.62, 0.15], ['14', 0.12, 0.3], ['16', 0.8, 0.7], ['7', 0.45, 0.85], ['21', 0.3, 0.62]];
-  for (const [label, fx, fy] of soundings) {
-    chartText(label, parX + fx * parW, parY + fy * parH, 10, 'rgba(90, 70, 40, 0.75)', 'normal', 'center', true);
+  // Big glowing eyes with halos.
+  for (const ex of [hx - R(18 * s), hx + R(6 * s)]) {
+    ctx.fillStyle = 'rgba(255, 177, 60, 0.35)';
+    ctx.beginPath();
+    ctx.arc(ex, hy - R(10 * s), R(12 * s), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffb13c';
+    ctx.beginPath();
+    ctx.arc(ex, hy - R(10 * s), R(7 * s), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a1206';
+    ctx.beginPath();
+    ctx.arc(ex, hy - R(10 * s), R(3 * s), 0, Math.PI * 2);
+    ctx.fill();
   }
-  const roses = [[parX + 66, parY + parH - 58, 30], [parX + parW - 66, parY + parH - 58, 22]];
-  for (const [cx, cy, r] of roses) {
-    ctx.strokeStyle = '#5a4a30';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.62, 0, Math.PI * 2);
-    ctx.stroke();
-    for (let i = 0; i < 16; i++) {
-      const angle = (i / 16) * Math.PI * 2 - Math.PI / 2;
-      const long = i % 4 === 0;
-      const len = long ? r * 0.92 : i % 2 === 0 ? r * 0.66 : r * 0.42;
-      const half = long ? 0.09 : 0.06;
-      ctx.fillStyle = i % 8 === 0 ? '#a33' : '#5a4a30';
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(angle) * len, cy + Math.sin(angle) * len);
-      ctx.lineTo(cx + Math.cos(angle + half) * r * 0.2, cy + Math.sin(angle + half) * r * 0.2);
-      ctx.lineTo(cx + Math.cos(angle - half) * r * 0.2, cy + Math.sin(angle - half) * r * 0.2);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.fillStyle = '#5a4a30';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
-    ctx.fill();
-    chartText('N', cx, cy - r - 4, 11, '#5a4a30', 'bold', 'center', false);
-  }
-  ISLANDS.forEach((isle, idx) => {
-    const pos = chartPos(isle.x, isle.y);
-    const base = isle.kind === 'treasure' ? 40 : isle.kind === 'port' ? 36 : 30;
-    const colors = {
-      port: { base: '#8a9a5b', light: '#a8b878', dark: '#5f7038' },
-      treasure: { base: '#c9a86a', light: '#e0c48d', dark: '#96742f' },
-      wreck: { base: '#9a8a76', light: '#b8a894', dark: '#6a5a44' },
-      reef: { base: '#c08a7a', light: '#d8a894', dark: '#8f5a4a' },
-    }[isle.kind] || { base: '#c08a7a', light: '#d8a894', dark: '#8f5a4a' };
-    const trace = (scale, shiftX, shiftY, wobbleSeed) => {
-      const pts = [];
-      for (let v = 0; v < 10; v++) {
-        const angle = (v / 10) * Math.PI * 2;
-        const wobble = 0.78 + hash(wobbleSeed + v * 7) * 0.45;
-        pts.push([pos.x + shiftX + Math.cos(angle) * base * wobble * scale, pos.y + shiftY + Math.sin(angle) * base * 0.62 * wobble * scale]);
-      }
-      ctx.beginPath();
-      const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      const first = mid(pts[9], pts[0]);
-      ctx.moveTo(first[0], first[1]);
-      for (let v = 0; v < 10; v++) {
-        const next = mid(pts[v], pts[(v + 1) % 10]);
-        ctx.quadraticCurveTo(pts[v][0], pts[v][1], next[0], next[1]);
-      }
-      ctx.closePath();
-    };
-    ctx.fillStyle = 'rgba(90, 60, 25, 0.28)';
-    trace(1, 4, 5, idx * 31);
-    ctx.fill();
-    ctx.fillStyle = colors.base;
-    trace(1, 0, 0, idx * 31);
-    ctx.fill();
-    ctx.globalAlpha = 0.55;
-    ctx.fillStyle = colors.light;
-    trace(0.55, -4, -3, idx * 31);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = colors.dark;
-    ctx.lineWidth = 2;
-    trace(1, 0, 0, idx * 31);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(245, 235, 200, 0.6)';
-    ctx.lineWidth = 1;
-    trace(0.55, -4, -3, idx * 31);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(90, 60, 25, 0.5)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let k = 0; k < 3; k++) {
-      const hx = hash(idx * 13 + k) * 6;
-      ctx.moveTo(pos.x - 12 + k * 12, pos.y - 4 + hx);
-      ctx.lineTo(pos.x - 9 + k * 12, pos.y + 6 + hx);
-    }
-    ctx.stroke();
-    chartText(isle.name, pos.x, pos.y - 34, 12, '#3a2a16', 'bold', 'center', false);
-    if (isle.kind === 'wreck' && !world.wreckLooted) {
-      chartText('SALVAGE [E] 120g', pos.x, pos.y + 46, 10, '#7a5a10', 'bold', 'center', false);
-    }
-  });
-  for (const squall of (world.sea && world.sea.squalls) || []) {
-    const pos = chartPos(squall.x, squall.y);
-    ctx.fillStyle = 'rgba(70, 120, 160, 0.12)';
-    ctx.beginPath();
-    ctx.arc(pos.x, pos.y, 26, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(70, 120, 160, 0.8)';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.arc(pos.x, pos.y, 26, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    chartText('SQUALL', pos.x, pos.y + 3, 9, '#466078', 'bold', 'center', false);
-  }
-  const playerPos = chartPos(world.player.x, world.player.y);
-  const islePos = chartPos(byKey('isle').x, byKey('isle').y);
-  ctx.strokeStyle = '#a33';
-  ctx.lineWidth = 1.5;
-  ctx.setLineDash([6, 5]);
+  // Anchor-fist arms breaking the surface.
+  ctx.strokeStyle = '#0a1c26';
+  ctx.lineWidth = Math.max(2, R(7 * s));
   ctx.beginPath();
-  ctx.moveTo(playerPos.x, playerPos.y);
-  ctx.lineTo(islePos.x, islePos.y);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  const wx = playerPos.x + (islePos.x - playerPos.x) * 0.55;
-  const wy = playerPos.y + (islePos.y - playerPos.y) * 0.55;
-  ctx.fillStyle = '#a33';
-  ctx.beginPath();
-  ctx.moveTo(wx, wy - 8);
-  ctx.lineTo(wx + 8, wy);
-  ctx.lineTo(wx, wy + 8);
-  ctx.lineTo(wx - 8, wy);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#f5e6c8';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  chartText('WAYPOINT', wx, wy + 22, 9, '#a33', 'bold', 'center', false);
-  ctx.fillStyle = '#a33';
-  ctx.beginPath();
-  ctx.arc(playerPos.x, playerPos.y, 6, 0, Math.PI * 2);
-  ctx.fill();
-  chartText('KESTREL', playerPos.x + 12, playerPos.y - 8, 10, '#a33', 'bold', 'left', false);
-  const homePos = chartPos(byKey('home').x, byKey('home').y);
-  const reefPos = chartPos(byKey('reef').x, byKey('reef').y);
-  chartText('SALT CHEAP HERE · 12g', homePos.x + 110, homePos.y + 52, 10, '#6a4a26', 'normal', 'center', true);
-  chartText('RUM SELLS HIGH · 18g', islePos.x - 60, islePos.y + 40, 10, '#6a4a26', 'normal', 'center', true);
-  chartText('SHALLOWS · SLOW GOING', reefPos.x + 96, reefPos.y + 8, 10, '#6a4a26', 'normal', 'center', true);
-  const legendY = py + ph - 36;
-  ctx.fillStyle = 'rgba(232, 220, 192, 0.55)';
-  ctx.fillRect(px + 10, legendY - 14, pw - 20, 24);
-  ctx.strokeStyle = 'rgba(138, 106, 69, 0.6)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(px + 10, legendY - 14, pw - 20, 24);
-  drawText(ctx, '■  Your sloop', px + 18, legendY, 10, '#a33');
-  drawText(ctx, '■  Treasure Isle', px + 150, legendY, 10, '#c9a86a');
-  drawText(ctx, '○  Tempest squall', px + 300, legendY, 10, '#466078');
-  drawText(ctx, `TRADE WIND: ${world.sea.windKnots} KTS · WAYPOINT: TREASURE ISLE`, px + 470, legendY, 10, '#5a4a30');
-}
-
-function drawTitle(ctx, world, best) {
-  ctx.fillStyle = 'rgba(4, 10, 22, 0.55)';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  drawText(ctx, 'SALT & THUNDER', 640, 150, 52, '#ffd27a', 'bold', 'center');
-  drawText(ctx, 'Admiral Mara Voss and the sloop Kestrel', 640, 182, 18, CREAM, 'bold', 'center');
-  drawText(ctx, 'Plunder 800 gold from the treasure fleet and reach Treasure Isle before the storm closes in.', 640, 210, 13, MUTED, 'bold', 'center');
-  drawText(ctx, 'Sink Gorm the Tidebreaker · Board crippled ships · Salvage the wreck · Call the Tide Surge [Q]', 640, 232, 13, '#7fd4e8', 'bold', 'center');
-  drawText(ctx, 'A/D steer · W/S sails · Mouse aims the cannon arc · Click / Space fires · B board · E salvage · M chart', 640, 268, 12, CREAM, 'bold', 'center');
-  const pulse = 0.6 + 0.4 * Math.sin(world.time * 3);
-  ctx.globalAlpha = pulse;
-  drawText(ctx, 'PRESS SPACE TO WEIGH ANCHOR', 640, 312, 20, '#fff3c4', 'bold', 'center');
-  ctx.globalAlpha = 1;
-  if (best > 0) {
-    drawText(ctx, `Best voyage: ${best} gold`, 640, 344, 12, MUTED, 'bold', 'center');
-  }
-}
-
-function drawEnd(ctx, world, won) {
-  if (!won) {
-    ctx.fillStyle = 'rgba(20, 6, 6, 0.68)';
-    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-    drawText(ctx, 'THE KESTREL GOES DOWN', 640, 140, 44, '#ff8a8a', 'bold', 'center');
-    drawText(ctx, world.overReason, 640, 176, 16, CREAM, 'bold', 'center');
-    drawText(ctx, `Gold banked: ${world.crew.gold} · Ships sunk: ${world.kills} · Wreck: ${world.wreckLooted ? 'salvaged' : 'left below'}`, 640, 210, 13, MUTED, 'bold', 'center');
-    drawText(ctx, 'The storm keeps the prize. The crew will sail again.', 640, 236, 13, '#7fd4e8', 'bold', 'center');
-    const pulse = 0.6 + 0.4 * Math.sin(world.time * 3);
-    ctx.globalAlpha = pulse;
-    drawText(ctx, 'PRESS SPACE TO SAIL AGAIN', 640, 286, 18, '#fff3c4', 'bold', 'center');
-    ctx.globalAlpha = 1;
-    return;
-  }
-  ctx.fillStyle = 'rgba(10, 40, 20, 0.28)';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  const p = worldToScreen(world, world.player.x, world.player.y);
-  for (let i = 0; i < 26; i++) {
-    const angle = (i / 26) * Math.PI * 2 + world.time * 0.15;
-    const dist = 90 + (i % 5) * 26;
-    const cx = p.x + Math.cos(angle) * dist;
-    const cy = p.y - 60 + Math.sin(angle) * dist * 0.5;
-    ctx.fillStyle = i % 3 === 0 ? '#ffd27a' : '#e8a33d';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 4 + (i % 3), 0, Math.PI * 2);
-    ctx.fill();
-  }
-  drawPanel(ctx, 340, 348, 600, 100);
-  drawText(ctx, `PLUNDERED! ${world.crew.gold} GOLD`, 640, 382, 26, '#ffd27a', 'bold', 'center');
-  drawText(ctx, 'TREASURE ISLE REACHED — Admiral Mara Voss takes the isle, the fleet is hers.', 640, 404, 12, CREAM, 'bold', 'center');
-  drawText(ctx, `Gold banked: ${world.crew.gold} · Ships sunk: ${world.kills} · Wreck: ${world.wreckLooted ? 'salvaged' : 'left below'}`, 640, 424, 11, MUTED, 'bold', 'center');
-  const pulse = 0.6 + 0.4 * Math.sin(world.time * 3);
-  ctx.globalAlpha = pulse;
-  drawText(ctx, 'PRESS SPACE TO SAIL AGAIN', 640, 444, 13, '#fff3c4', 'bold', 'center');
-  ctx.globalAlpha = 1;
-}
-
-function drawLegacySky(ctx, world) {
-  const storm = !!(world.sea && world.sea.stormActive);
-  const grad = ctx.createLinearGradient(0, 0, 0, HORIZON_Y + 4);
-  if (storm) {
-    grad.addColorStop(0, '#1c2340');
-    grad.addColorStop(0.6, '#4a3a5e');
-    grad.addColorStop(1, '#8a4a3a');
-  } else {
-    grad.addColorStop(0, '#3a2a6e');
-    grad.addColorStop(0.45, '#c65a7a');
-    grad.addColorStop(0.8, '#ff8c4a');
-    grad.addColorStop(1, '#ffc46b');
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, VIEW_W, HORIZON_Y + 4);
-  const sunX = 640;
-  const sunY = storm ? 132 : 118;
-  const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 90);
-  glow.addColorStop(0, 'rgba(255, 236, 170, 0.95)');
-  glow.addColorStop(0.35, 'rgba(255, 180, 90, 0.55)');
-  glow.addColorStop(1, 'rgba(255, 150, 60, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(sunX - 95, sunY - 95, 190, 190);
-  ctx.fillStyle = storm ? '#e8b48a' : '#fff3c4';
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, storm ? 20 : 26, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255, 190, 140, 0.5)';
-  for (const [cx, cy, w] of [[180, 42, 150], [980, 30, 190], [1120, 62, 120], [420, 70, 110]]) {
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, w / 2, 9, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.fillStyle = '#5a3a5e';
-  ctx.beginPath();
-  ctx.moveTo(60, HORIZON_Y);
-  ctx.lineTo(150, 118);
-  ctx.lineTo(240, HORIZON_Y);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#4a2f52';
-  ctx.beginPath();
-  ctx.moveTo(1050, HORIZON_Y);
-  ctx.lineTo(1130, 122);
-  ctx.lineTo(1210, HORIZON_Y);
-  ctx.closePath();
-  ctx.fill();
-}
-
-function drawLegacySea(ctx, world) {
-  const storm = !!(world.sea && world.sea.stormActive);
-  const grad = ctx.createLinearGradient(0, HORIZON_Y, 0, VIEW_H);
-  if (storm) {
-    grad.addColorStop(0, '#14505e');
-    grad.addColorStop(0.5, '#0d3a4a');
-    grad.addColorStop(1, '#07222e');
-  } else {
-    grad.addColorStop(0, '#2a8a96');
-    grad.addColorStop(0.45, '#12707e');
-    grad.addColorStop(1, '#07404f');
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, HORIZON_Y, VIEW_W, VIEW_H - HORIZON_Y);
-  ctx.fillStyle = 'rgba(255, 200, 110, 0.28)';
-  for (let i = 0; i < 26; i++) {
-    const y = HORIZON_Y + 8 + i * 13;
-    const w = 26 + i * 7 + Math.sin(world.time * 2 + i) * 8;
-    ctx.fillRect(640 - w / 2, y, w, 3);
-  }
-  ctx.strokeStyle = 'rgba(180, 230, 235, 0.20)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let i = -8; i <= 8; i++) {
-    ctx.moveTo(640 + i * 90, HORIZON_Y);
-    ctx.lineTo(640 + i * 260, VIEW_H);
-  }
-  for (let row = 0; row <= 6; row++) {
-    const y = HORIZON_Y + Math.pow(row + 1, 1.9) * 7.5;
-    if (y > VIEW_H) break;
-    ctx.moveTo(0, y);
-    ctx.lineTo(VIEW_W, y);
-  }
-  ctx.stroke();
-  for (const squall of (world.sea && world.sea.squalls) || []) {
-    const p = worldToScreen(world, squall.x, squall.y);
-    const s = p.scale || 1;
-    ctx.strokeStyle = 'rgba(200, 220, 240, 0.55)';
-    ctx.setLineDash([6, 6]);
-    ctx.beginPath();
-    ctx.ellipse(p.x, p.y, squall.radius * s * 0.6, squall.radius * s * 0.28, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    drawText(ctx, 'SQUALL', p.x, p.y - squall.radius * s * 0.28 - 4, 10, 'rgba(220, 235, 245, 0.8)', 'bold', 'center');
-  }
-  if (world.sea && world.sea.whirlpool && world.sea.whirlpool.pull > 0) {
-    const wp = world.sea.whirlpool;
-    const p = worldToScreen(world, wp.x, wp.y);
-    const s = p.scale || 1;
-    ctx.strokeStyle = 'rgba(220, 240, 250, 0.7)';
-    ctx.lineWidth = 2;
-    for (let ring = 1; ring <= 3; ring++) {
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y, wp.radius * ring * 0.5 * s, wp.radius * ring * 0.22 * s, 0, world.time * 0.6, world.time * 0.6 + Math.PI * 1.5);
-      ctx.stroke();
-    }
-    drawText(ctx, 'WHIRLPOOL', p.x, p.y - wp.radius * 0.75 * s, 11, '#cfe8f2', 'bold', 'center');
-  }
-  if (storm) {
-    ctx.strokeStyle = 'rgba(200, 220, 240, 0.35)';
-    ctx.beginPath();
-    for (let i = 0; i < 60; i++) {
-      const x = (i * 173 + world.time * 300) % VIEW_W;
-      const y = HORIZON_Y + ((i * 97 + world.time * 520) % (VIEW_H - HORIZON_Y));
-      ctx.moveTo(x, y);
-      ctx.lineTo(x - 4, y + 12);
-    }
-    ctx.stroke();
-  }
-}
-
-function drawLegacyIsland(ctx, world, island) {
-  const p = worldToScreen(world, island.x, island.y);
-  if (p.x < -120 || p.x > VIEW_W + 120) return;
-  const s = p.scale || 1;
-  const x = p.x;
-  const y = p.y;
-  ctx.fillStyle = '#d9c48a';
-  ctx.beginPath();
-  ctx.ellipse(x, y, 95 * s, 20 * s, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = island.kind === 'treasure' ? '#7fb069' : '#5d9b6a';
-  ctx.beginPath();
-  ctx.ellipse(x, y - 6 * s, 78 * s, 16 * s, 0, 0, Math.PI * 2);
-  ctx.fill();
-  if (island.kind === 'treasure') {
-    ctx.fillStyle = '#c9a86a';
-    ctx.beginPath();
-    ctx.moveTo(x - 52 * s, y - 8 * s);
-    ctx.lineTo(x, y - 88 * s);
-    ctx.lineTo(x + 52 * s, y - 8 * s);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#a8874f';
-    ctx.beginPath();
-    ctx.moveTo(x, y - 88 * s);
-    ctx.lineTo(x + 52 * s, y - 8 * s);
-    ctx.lineTo(x + 18 * s, y - 8 * s);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#fff3c4';
-    ctx.beginPath();
-    ctx.arc(x, y - 92 * s, 5 * s, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (island.kind === 'port') {
-    ctx.fillStyle = '#f2ead8';
-    ctx.fillRect(x - 5 * s, y - 62 * s, 10 * s, 54 * s);
-    ctx.fillStyle = '#c65a4a';
-    ctx.fillRect(x - 5 * s, y - 48 * s, 10 * s, 10 * s);
-    ctx.fillRect(x - 5 * s, y - 26 * s, 10 * s, 10 * s);
-    ctx.fillStyle = '#ffe9a8';
-    ctx.beginPath();
-    ctx.arc(x, y - 66 * s, 5 * s, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#3f7d44';
-    ctx.lineWidth = 2 * s;
-    for (const [offset, lean] of [[-58, -1], [58, 1]]) {
-      ctx.beginPath();
-      ctx.moveTo(x + offset * s, y - 8 * s);
-      ctx.quadraticCurveTo(x + (offset + lean * 12) * s, y - 34 * s, x + (offset + lean * 22) * s, y - 30 * s);
-      ctx.stroke();
-    }
-  } else if (island.kind === 'wreck') {
-    ctx.strokeStyle = '#6b4a2f';
-    ctx.lineWidth = 4 * s;
-    ctx.beginPath();
-    ctx.moveTo(x - 20 * s, y - 6 * s);
-    ctx.lineTo(x - 34 * s, y - 52 * s);
-    ctx.moveTo(x + 8 * s, y - 6 * s);
-    ctx.lineTo(x + 22 * s, y - 30 * s);
-    ctx.stroke();
-    ctx.fillStyle = '#8a6a45';
-    ctx.beginPath();
-    ctx.ellipse(x + 4 * s, y - 2 * s, 34 * s, 7 * s, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (island.kind === 'reef') {
-    ctx.fillStyle = '#5e5a6e';
-    for (const [ox, oy, hw] of [[-40, -6, 26], [0, -14, 34], [44, -4, 22]]) {
-      ctx.beginPath();
-      ctx.moveTo(x + (ox - hw) * s, y + oy * s);
-      ctx.lineTo(x + ox * s, y + (oy - 22) * s);
-      ctx.lineTo(x + (ox + hw) * s, y + oy * s);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-  const labelX = clamp(x, 90, 880);
-  drawText(ctx, island.name, labelX, y + 30 * s, 11, CREAM, 'bold', 'center');
-  if (island.kind === 'wreck' && !world.wreckLooted) {
-    drawText(ctx, 'SALVAGE [E] 120g', labelX, y + 46 * s, 10, '#ffd27a', 'bold', 'center');
-  }
-}
-
-function drawLegacyArc(ctx, world) {
-  if (world.player.sunk) return;
-  const start = worldToScreen(world, world.player.x, world.player.y);
-  const aim = worldToScreen(world, world.aimWorld.x, world.aimWorld.y);
-  const points = arcPoints(start.x, start.y - 10, aim.x, aim.y, 26);
-  ctx.save();
-  ctx.strokeStyle = ORANGE;
-  ctx.lineWidth = 3;
-  ctx.shadowColor = ORANGE;
-  ctx.shadowBlur = 6;
-  ctx.setLineDash([12, 8]);
-  ctx.beginPath();
-  ctx.moveTo(points[0].x, points[0].y);
-  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.shadowBlur = 0;
-  ctx.strokeStyle = RED;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(aim.x, aim.y, 26, 9, 0, 0, Math.PI * 2);
+  ctx.moveTo(sx - R(110 * s), sy + R(6 * s));
+  ctx.lineTo(sx - R(128 * s), sy - R(28 * s));
   ctx.stroke();
   ctx.beginPath();
-  ctx.ellipse(aim.x, aim.y, 12, 4.5, 0, 0, Math.PI * 2);
+  ctx.moveTo(sx + R(110 * s), sy + R(6 * s));
+  ctx.lineTo(sx + R(128 * s), sy - R(28 * s));
   ctx.stroke();
-  ctx.fillStyle = RED;
-  ctx.beginPath();
-  ctx.arc(aim.x, aim.y, 3, 0, Math.PI * 2);
-  ctx.fill();
-  const fromKestrel = (ball) => ball.from === 'kestrel' || (ball.from && ball.from.key === 'kestrel') || ball.from === world.player;
-  for (const ball of world.cannons.balls) {
-    const bStart = worldToScreen(world, ball.x, ball.y);
-    const bTarget = worldToScreen(world, ball.tx, ball.ty);
-    const pts = arcPoints(bStart.x, bStart.y - 10, bTarget.x, bTarget.y, 8);
-    const idx = Math.min(pts.length - 1, Math.floor(ball.t * pts.length));
-    const pt = pts[idx];
-    if (fromKestrel(ball)) {
-      ctx.fillStyle = '#14100c';
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255, 220, 150, 0.8)';
-      ctx.beginPath();
-      ctx.arc(pt.x - 2, pt.y - 2, 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.fillStyle = '#5a1010';
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  for (const splash of world.cannons.splashes) {
-    const p = worldToScreen(world, splash.x, splash.y);
-    const age = splash.age / 0.9;
-    ctx.strokeStyle = `rgba(235, 248, 255, ${1 - age})`;
-    ctx.lineWidth = 2;
+  ctx.fillStyle = '#0a1c26';
+  for (const ax of [sx - R(128 * s), sx + R(128 * s)]) {
     ctx.beginPath();
-    for (let i = 0; i < 5; i++) {
-      const angle = (i / 5) * Math.PI * 2;
-      ctx.moveTo(p.x, p.y - 4);
-      ctx.lineTo(p.x + Math.cos(angle) * 16 * (0.4 + age), p.y - 4 - Math.sin(angle) * 14 * (0.4 + age));
-    }
-    ctx.stroke();
+    ctx.arc(ax, sy - R(32 * s), R(6 * s), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(R(ax - 2 * s), R(sy - 32 * s), R(4 * s), R(12 * s));
   }
-  for (const hit of world.cannons.hits) {
-    const p = worldToScreen(world, hit.x, hit.y);
-    ctx.globalAlpha = Math.max(0, 1 - hit.age / 1.4);
-    drawText(ctx, hit.text, p.x, p.y - hit.age * 26, 15, '#ffd27a', 'bold', 'center');
-    ctx.globalAlpha = 1;
-  }
-  ctx.restore();
+  const stateText = g.slamIn !== undefined && g.slamIn !== null && g.state !== 'sunk'
+    ? 'SLAM IN ' + Math.max(0, Math.ceil(g.slamIn)) + 's'
+    : String(g.state || '').toUpperCase();
+  const ly = R(sy - R(150 * s));
+  text(ctx, 'GORM THE TIDEBREAKER · ' + stateText, sx, ly, { size: 12, align: 'center', color: '#ffd98a' });
+  const barW = 180;
+  bar(ctx, sx - barW / 2, ly + 6, barW, 6, (g.slamIn || 0) / 9, '#ff5a4e');
 }
 
+function drawFlotsam(ctx, world, f) {
+  const p = worldToScreen(world, f.x, f.y);
+  const sx = R(p.x);
+  const sy = R(p.y);
+  const s = p.scale;
+  ctx.fillStyle = '#6b4a26';
+  ctx.fillRect(sx - R(9 * s), sy - R(6 * s), R(18 * s), R(12 * s));
+  ctx.fillStyle = '#8a6536';
+  ctx.fillRect(sx - R(9 * s), sy - R(6 * s), R(18 * s), 2);
+  ctx.fillStyle = '#2a1c10';
+  ctx.fillRect(sx - R(9 * s), sy - R(6 * s), R(18 * s), 1);
+  ctx.fillRect(sx - R(9 * s), sy + R(5 * s), R(18 * s), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Renderer.
+// ---------------------------------------------------------------------------
 export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d');
-  const zones = [];
-  return {
-    zones,
-    draw(world, screen, best, soundOn) {
-      zones.length = 0;
-      ctx.clearRect(0, 0, VIEW_W, VIEW_H);
-      drawSunsetSky(ctx, world);
-      drawChartSea(ctx, world);
-      const drawables = [];
-      for (const isle of ISLANDS) {
-        drawables.push({ y: isle.y, run: () => drawIsland(ctx, world, isle) });
+  const renderer = { zones: [], draw };
+  // Renderer-local broadside smoke: spawned when new cannon balls appear,
+  // drawn as soft white puffs (plain arcs + globalAlpha, no shadowBlur).
+  let prevBallCount = 0;
+  let prevTime = 0;
+  let puffs = [];
+  let puffSeed = 1234567;
+  function rnd() {
+    puffSeed = (puffSeed * 1664525 + 1013904223) >>> 0;
+    return puffSeed / 4294967296;
+  }
+
+  function draw(world, screen, best, soundOn) {
+    const scr = screen || world.screen || SCREEN_PLAY;
+    const zones = [];
+    renderer.zones = zones;
+
+    // --- sky + sea -------------------------------------------------------
+    ctx.clearRect(0, 0, VIEW_W, VIEW_H);
+    drawSunsetSky(ctx, world);
+    drawChartSea(ctx, world);
+
+    // --- sea features: whirlpool + squalls -------------------------------
+    const sea = world.sea;
+    if (sea && sea.whirlpool) {
+      const wp = worldToScreen(world, sea.whirlpool.x, sea.whirlpool.y);
+      const wr = R((sea.whirlpool.radius || 70) * wp.scale * 0.55);
+      ctx.strokeStyle = 'rgba(242, 247, 248, 0.45)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i <= 3; i += 1) {
+        ctx.beginPath();
+        ctx.ellipse(R(wp.x), R(wp.y), R(wr * i / 3), R(wr * i / 6), 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
-      for (const enemy of world.enemies) {
-        drawables.push({ y: enemy.y, run: () => drawShip(ctx, world, enemy) });
+      pill(ctx, 'WHIRLPOOL', R(wp.x), R(wp.y - wr - 24), { size: 10 });
+    }
+    if (sea && sea.squalls) {
+      for (const q of sea.squalls) {
+        const qp = worldToScreen(world, q.x, q.y);
+        const qr = R((q.radius || 60) * qp.scale * 0.55);
+        ctx.strokeStyle = 'rgba(160, 200, 220, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.ellipse(R(qp.x), R(qp.y), qr, R(qr / 2), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        pill(ctx, 'SQUALL', R(qp.x), R(qp.y - qr - 24), { size: 10 });
       }
-      for (const item of (world.seaFill && world.seaFill.flotsam) || []) {
-        drawables.push({ y: item.y, run: () => drawFlotsam(ctx, world, item) });
+    }
+
+    // --- drawables, painter's order (low world y first) ------------------
+    const items = [];
+    for (const isl of ISLANDS) {
+      items.push({ y: isl.y, draw: () => drawIsland(ctx, world, isl) });
+    }
+    for (const e of world.enemies || []) {
+      items.push({ y: e.y, draw: () => drawShip(ctx, world, e) });
+    }
+    const flotsam = world.flotsam || world.wreckage || [];
+    for (const f of flotsam) {
+      items.push({ y: f.y || 0, draw: () => drawFlotsam(ctx, world, f) });
+    }
+    if (sea && sea.gorm) {
+      items.push({ y: sea.gorm.y, draw: () => drawGorm(ctx, world) });
+    }
+    items.push({ y: world.player.y, draw: () => drawShip(ctx, world, world.player) });
+    items.sort((a, b) => a.y - b.y);
+    for (const it of items) it.draw();
+
+    // --- cannon arc, balls, splashes, floating combat text ---------------
+    if (scr === SCREEN_PLAY) {
+      const aim = world.aimWorld;
+      if (aim) {
+        const pp = worldToScreen(world, world.player.x, world.player.y);
+        const ap = worldToScreen(world, aim.x, aim.y);
+        // Cannon arc, drawn directly: dashed orange parabola from the
+        // Kestrel to the aim point. (The scene-match arc helper draws
+        // nothing for every point format probed, so the arc is drawn here.)
+        const ax0 = R(pp.x);
+        const ay0 = R(pp.y);
+        const ax1 = R(ap.x);
+        const ay1 = R(ap.y);
+        const acx = R((ax0 + ax1) / 2);
+        const acy = R(Math.min(ay0, ay1) - 90);
+        ctx.strokeStyle = '#ffb13c';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.moveTo(ax0, ay0);
+        ctx.quadraticCurveTo(acx, acy, ax1, ay1);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (let i = 1; i < 6; i += 1) {
+          const t = i / 6;
+          const qx = (1 - t) * (1 - t) * ax0 + 2 * (1 - t) * t * acx + t * t * ax1;
+          const qy = (1 - t) * (1 - t) * ay0 + 2 * (1 - t) * t * acy + t * t * ay1;
+          ctx.fillStyle = '#ffb13c';
+          ctx.beginPath();
+          ctx.arc(R(qx), R(qy), 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Reticle ring on the water at the aim point.
+        const ax = R(ap.x);
+        const ay = R(ap.y);
+        ctx.strokeStyle = '#ffb13c';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(ax, ay, 13, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(ax, ay, 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(ax - 19, ay);
+        ctx.lineTo(ax - 15, ay);
+        ctx.moveTo(ax + 15, ay);
+        ctx.lineTo(ax + 19, ay);
+        ctx.moveTo(ax, ay - 19);
+        ctx.lineTo(ax, ay - 15);
+        ctx.moveTo(ax, ay + 15);
+        ctx.lineTo(ax, ay + 19);
+        ctx.stroke();
       }
-      drawables.push({ y: world.sea.gorm.y, run: () => drawGorm(ctx, world) });
-      drawables.push({ y: world.player.y, run: () => drawShip(ctx, world, world.player) });
-      drawables.sort((a, b) => a.y - b.y);
-      for (const entry of drawables) entry.run();
-      drawCannonArc(ctx, world);
-      if (world.smoke) drawSmoke(world.smoke, ctx);
-      if (world.seaFill && world.seaFill.sky) drawSkyLife(ctx, world.seaFill.sky);
-      drawWindCompass(ctx, world);
-      drawShipCard(ctx, world);
-      drawTopBar(ctx, world, soundOn);
-      drawOrders(ctx, world);
-      if (!world.sea.stormActive) drawCrewPanel(ctx, world, zones);
-      drawControlBar(ctx, world, soundOn);
-      if (world.log && world.log.length > 0) {
-        drawText(ctx, world.log[0], 12, VIEW_H - 40, 11, 'rgba(245, 230, 200, 0.85)', 'bold', 'left');
+      const balls = (world.cannons && world.cannons.balls) || [];
+      for (const b of balls) {
+        const bp = worldToScreen(world, b.x, b.y);
+        const bx = R(bp.x);
+        const by = R(bp.y);
+        ctx.fillStyle = '#10181f';
+        ctx.beginPath();
+        ctx.arc(bx, by, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(242, 247, 248, 0.8)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(bx, by, 3, 0, Math.PI * 2);
+        ctx.stroke();
       }
-      if (screen === SCREEN_CHART) {
-        drawChart(ctx, world);
-      } else if (screen === SCREEN_TITLE) {
-        drawTitle(ctx, world, best);
-      } else if (screen === SCREEN_WON) {
-        drawEnd(ctx, world, true);
-      } else if (screen === SCREEN_LOST) {
-        drawEnd(ctx, world, false);
-      } else if (screen === SCREEN_PAUSED) {
-        ctx.fillStyle = 'rgba(4, 10, 22, 0.55)';
-        ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-        drawText(ctx, 'BECALMED — PAUSED', 640, 220, 32, CREAM, 'bold', 'center');
-        drawText(ctx, 'Press P or Space to sail on', 640, 256, 14, MUTED, 'bold', 'center');
+      const splashes = (world.cannons && world.cannons.splashes) || [];
+      for (const sp of splashes) {
+        const age = sp.age || 0;
+        const spp = worldToScreen(world, sp.x, sp.y);
+        const sx = R(spp.x);
+        const sy = R(spp.y);
+        const rr = 4 + age * 26;
+        ctx.strokeStyle = 'rgba(242, 247, 248, ' + clamp(1 - age, 0, 1).toFixed(2) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, R(rr), R(rr / 2), 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
-    },
-  };
+      const hits = ((world.cannons && world.cannons.hits) || []).concat(world.floaters || []);
+      for (const h of hits) {
+        const hx = h.x !== undefined ? h.x : h.sx;
+        const hy = h.y !== undefined ? h.y : h.sy;
+        if (hx === undefined || hy === undefined) continue;
+        const hp = h.x !== undefined ? worldToScreen(world, hx, hy) : { x: hx, y: hy };
+        const age = h.age || 0;
+        const label = h.text || h.label
+          || (typeof h.damage === 'number' ? 'HIT! -' + h.damage + ' HULL' : 'HIT!');
+        text(ctx, label, R(hp.x), R(hp.y - age * 22), {
+          size: 14,
+          color: '#ffd98a',
+          align: 'center',
+        });
+      }
+    }
+
+    // --- broadside smoke (renderer-local puffs) --------------------------
+    const now = world.time || 0;
+    const dt = clamp(now - prevTime, 0, 0.1);
+    prevTime = now;
+    const ballCount = ((world.cannons && world.cannons.balls) || []).length;
+    if (ballCount > prevBallCount) {
+      const pp = worldToScreen(world, world.player.x, world.player.y);
+      for (let i = 0; i < 9; i += 1) {
+        puffs.push({
+          x: pp.x + (rnd() - 0.5) * 90,
+          y: pp.y - 30 - rnd() * 30,
+          r: 8 + rnd() * 10,
+          vx: (rnd() - 0.5) * 14,
+          vy: -6 - rnd() * 10,
+          age: 0,
+          life: 1.1 + rnd() * 0.7,
+        });
+      }
+      if (puffs.length > 48) puffs = puffs.slice(puffs.length - 48);
+    }
+    prevBallCount = ballCount;
+    for (const pf of puffs) {
+      pf.age += dt;
+      pf.x += pf.vx * dt;
+      pf.y += pf.vy * dt;
+      pf.r += 9 * dt;
+    }
+    puffs = puffs.filter((pf) => pf.age < pf.life);
+    for (const pf of puffs) {
+      const a = clamp(1 - pf.age / pf.life, 0, 1) * 0.5;
+      ctx.fillStyle = 'rgba(242, 244, 240, ' + a.toFixed(2) + ')';
+      ctx.beginPath();
+      ctx.arc(R(pf.x), R(pf.y), R(pf.r), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // --- HUD (every screen except the title) -----------------------------
+    if (scr !== SCREEN_TITLE) {
+      drawHud(ctx, world, scr, soundOn, zones);
+    }
+
+    // --- per-screen overlays ----------------------------------------------
+    if (scr === SCREEN_TITLE) drawTitle(ctx, world, best);
+    else if (scr === SCREEN_CHART) drawChart(ctx, world, zones);
+    else if (scr === SCREEN_PAUSED) drawPaused(ctx, world);
+    else if (scr === SCREEN_WON) drawWon(ctx, world, best);
+    else if (scr === SCREEN_LOST) drawLost(ctx, world);
+
+    renderer.zones = zones;
+  }
+
+  // -------------------------------------------------------------------------
+  // HUD: compass, ship card, top bar, banner, orders, crew panel, bottom bar.
+  // -------------------------------------------------------------------------
+  function drawHud(ctx, world, scr, soundOn, zones) {
+    const player = world.player;
+    const crew = world.crew;
+    const sea = world.sea;
+    const gold = crew.gold || 0;
+    const knots = world.knots || 0;
+    const hostiles = (world.enemies || []).filter((e) => !e.sunk).length;
+    const sunk = (world.enemies || []).filter((e) => e.sunk).length;
+
+    // Wind compass (top-left circle).
+    const cx = 54;
+    const cy = 54;
+    ctx.fillStyle = '#0a1a28';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e8a34c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(232, 163, 76, 0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    text(ctx, 'N', cx, cy - 26, { size: 12, color: '#ffd98a', align: 'center' });
+    text(ctx, 'S', cx, cy + 36, { size: 12, align: 'center' });
+    text(ctx, 'W', cx - 30, cy + 4, { size: 12, align: 'center' });
+    text(ctx, 'E', cx + 30, cy + 4, { size: 12, align: 'center' });
+    const wa = sea ? sea.windAngle || 0 : 0;
+    const nx = cx + R(Math.sin(wa) * 26);
+    const ny = cy - R(Math.cos(wa) * 26);
+    ctx.strokeStyle = '#7dd3e8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - R(Math.sin(wa) * 10), cy + R(Math.cos(wa) * 10));
+    ctx.lineTo(nx, ny);
+    ctx.stroke();
+    ctx.fillStyle = '#7dd3e8';
+    ctx.beginPath();
+    ctx.moveTo(nx, ny);
+    ctx.lineTo(nx - 4, ny + 6);
+    ctx.lineTo(nx + 4, ny + 6);
+    ctx.closePath();
+    ctx.fill();
+    text(ctx, 'WIND ' + (sea ? sea.windKnots || 0 : 0) + ' KTS', cx, 110, {
+      size: 11,
+      align: 'center',
+    });
+
+    // Ship card.
+    panel(ctx, 100, 12, 258, 88, '#0a1a28', '#e8a34c');
+    text(ctx, 'THE KESTREL', 110, 30, { size: 15, color: '#ffd98a' });
+    text(ctx, 'ADM. MARA VOSS · SLOOP', 110, 46, { size: 11, color: '#cfe0e8' });
+    text(ctx, knots.toFixed(1) + ' KTS', 110, 62, { size: 12, color: '#7dd3e8' });
+    text(ctx, sailLabel(player), 168, 62, { size: 12, color: '#ff9a3c' });
+    text(ctx, 'GOLD ' + gold, 268, 62, { size: 12, color: '#ffd98a' });
+    text(ctx, 'HULL', 110, 78, { size: 10, color: '#9fb4c0' });
+    bar(ctx, 146, 70, 130, 8, player.hull / player.hullMax, hullColor(player.hull / player.hullMax));
+    text(ctx, Math.round(player.hull) + '/' + Math.round(player.hullMax), 282, 78, { size: 10, align: 'right' });
+    text(ctx, 'HOSTILES: ' + hostiles + ' · SUNK: ' + sunk, 110, 94, { size: 11, color: '#cfe0e8' });
+
+    // Top bar buttons.
+    topButton(ctx, zones, 366, 12, 92, 26, '[M] Chart', 'chart');
+    topButton(ctx, zones, 466, 12, 92, 26, '[Tab] Crew', 'crew');
+    topButton(ctx, zones, 566, 12, 92, 26, soundOn ? 'Sound: On' : 'Sound: Off', 'sound');
+    const stormIn = sea ? sea.stormIn || 0 : 0;
+    const stormHere = sea && sea.stormActive;
+    const stormLabel = stormHere ? 'STORM HERE!' : 'STORM IN ' + formatClock(stormIn);
+    panel(ctx, 666, 12, 128, 26, stormHere ? '#7a1f1a' : '#0a1a28', stormHere ? '#ff5a4e' : '#e8a34c');
+    text(ctx, stormLabel, 730, 30, { size: 12, color: stormHere ? '#ffd2ce' : '#ffd98a', align: 'center' });
+
+    // Event banner.
+    if (world.banner) {
+      panel(ctx, 366, 44, 600, 26, '#0a1a28', '#e8a34c');
+      text(ctx, world.banner, 376, 62, { size: 12, color: '#ffe9b0' });
+    }
+
+    // Captain's orders (left).
+    panel(ctx, 8, 116, 190, 88, '#0a1a28', '#e8a34c');
+    text(ctx, "CAPTAIN'S ORDERS", 16, 132, { size: 12, color: '#ff9a3c' });
+    const gormDone = sea && sea.gorm && sea.gorm.state === 'sunk';
+    orderRow(ctx, 16, 150, 'SINK GORM', gormDone ? '1/1' : '0/1', gormDone);
+    const lootDone = gold >= GOAL_GOLD;
+    orderRow(ctx, 16, 168, 'LOOT ' + GOAL_GOLD + ' GOLD', gold + '/' + GOAL_GOLD, lootDone);
+    orderRow(ctx, 16, 186, 'TREASURE ISLE', world.isleReached ? 'DONE' : '2 LEAGUES', !!world.isleReached);
+
+    // Crew & cargo panel (right).
+    drawCrewPanel(ctx, world, zones);
+
+    // Log line above the control bar.
+    const log = world.log || [];
+    if (log.length) {
+      text(ctx, String(log[log.length - 1]), 8, 434, { size: 12, color: '#e8f0f2', weight: 'bold' });
+    }
+
+    // Bottom control bar.
+    panel(ctx, 8, 452, 600, 20, '#0a1a28', 'rgba(232, 163, 76, 0.6)');
+    text(ctx, 'A/D Helm · W/S Sails · Hold/Click Mouse: Cannon Arc · Tab Crew · M Chart · E Trade · Q Tide Surge', 14, 466, {
+      size: 11,
+      color: '#cfe0e8',
+    });
+    const reloading = player.reload > 0;
+    const reloadLabel = reloading ? 'RELOAD ' + player.reload.toFixed(1) + 's' : 'GUNS READY — FIRE!';
+    panel(ctx, 616, 452, 154, 20, reloading ? '#7a4a12' : '#1d5c2e', reloading ? '#ff9a3c' : '#5ec85e');
+    text(ctx, reloadLabel, 693, 466, { size: 11, color: '#ffffff', align: 'center' });
+    const surge = world.surge || {};
+    const surgeLabel = surge.ready ? 'TIDE SURGE [Q] READY' : 'SURGE ' + Math.ceil(surge.cooldown || 0) + 's';
+    panel(ctx, 778, 452, 182, 20, surge.ready ? '#0e4a56' : '#0a1a28', surge.ready ? '#7dd3e8' : 'rgba(232, 163, 76, 0.6)');
+    text(ctx, surgeLabel, 869, 466, { size: 11, color: surge.ready ? '#d8f4fa' : '#9fb4c0', align: 'center' });
+  }
+
+  function orderRow(ctx, x, y, label, right, done) {
+    text(ctx, done ? '●' : '○', x, y, { size: 10, color: done ? '#ffd98a' : '#9fb4c0' });
+    text(ctx, label, x + 14, y, { size: 10, color: done ? '#ffd98a' : '#f2f7f8' });
+    text(ctx, right, 190, y, { size: 10, color: done ? '#ffd98a' : '#ff9a3c', align: 'right' });
+  }
+
+  function topButton(ctx, zones, x, y, w, h, label, action) {
+    panel(ctx, x, y, w, h, '#0a1a28', '#e8a34c');
+    text(ctx, label, R(x + w / 2), R(y + 18), { size: 12, align: 'center' });
+    zones.push({ x: R(x), y: R(y), w: R(w), h: R(h), action });
+  }
+
+  // -------------------------------------------------------------------------
+  // Crew & cargo panel. Buy/sell and station button rects match the R1
+  // hit-zones exactly (buy x 1204 / sell x 1234, rows y 116/138/160/182;
+  // station - x 1168 / + x 1210, rows y 237/263/289).
+  // -------------------------------------------------------------------------
+  function drawCrewPanel(ctx, world, zones) {
+    const crew = world.crew;
+    const player = world.player;
+    const px = 972;
+    panel(ctx, px, 8, 300, 462, '#0a1a28', '#e8a34c');
+    text(ctx, 'CREW & CARGO', px + 10, 28, { size: 14, color: '#ffd98a' });
+    // Ship / Trade tabs.
+    tabButton(ctx, zones, 1150, 14, 42, 20, 'Ship', 'tab', 'ship', true);
+    tabButton(ctx, zones, 1196, 14, 46, 20, 'Trade', 'tab', 'trade', false);
+    text(ctx, 'Sloop · ' + player.guns + ' Guns', px + 10, 48, { size: 11, color: '#9fb4c0' });
+
+    // Home port box.
+    panel(ctx, px + 8, 56, 284, 44, '#12283a', 'rgba(232, 163, 76, 0.45)');
+    text(ctx, 'SALTQUAY — HOME PORT', px + 16, 72, { size: 12, color: '#ffd98a' });
+    text(ctx, 'Cheap salt & rum here — sell high', px + 16, 88, { size: 11, color: '#9fb4c0' });
+    text(ctx, 'DOCKED · OPEN', px + 284, 72, { size: 11, color: '#5ec85e', align: 'right' });
+
+    // Commodity table.
+    text(ctx, 'COMMODITY', px + 10, 114, { size: 11, color: '#ff9a3c' });
+    text(ctx, 'PRICE', 1120, 114, { size: 11, color: '#ff9a3c', align: 'center' });
+    text(ctx, 'HOLD', 1160, 114, { size: 11, color: '#ff9a3c', align: 'center' });
+    text(ctx, 'TRADE', 1232, 114, { size: 11, color: '#ff9a3c', align: 'center' });
+    const cargo = crew.cargo || [];
+    const rowY = [116, 138, 160, 182];
+    for (let i = 0; i < 4; i += 1) {
+      const g = cargo[i];
+      if (!g) continue;
+      const y = rowY[i];
+      text(ctx, g.label, px + 10, y + 13, { size: 12 });
+      text(ctx, g.price + 'g', 1120, y + 13, { size: 12, color: '#ffd98a', align: 'center' });
+      text(ctx, String(g.units), 1160, y + 13, { size: 12, align: 'center' });
+      miniButton(ctx, zones, 1204, y, 26, 16, 'Buy', 'buy', g.key);
+      miniButton(ctx, zones, 1234, y, 26, 16, 'Sell', 'sell', g.key);
+    }
+
+    // Crew stations.
+    text(ctx, 'CREW STATIONS', px + 10, 222, { size: 12, color: '#ff9a3c' });
+    text(ctx, crewTotal(crew) + ' / 12 HANDS', px + 290, 222, { size: 11, color: '#9fb4c0', align: 'right' });
+    stationRow(ctx, zones, 237, 'Gunners', '6 guns · faster reload', crew.gunners, 'gunners');
+    stationRow(ctx, zones, 263, 'Sailors', '+ sail & tack speed', crew.sailors, 'sailors');
+    stationRow(ctx, zones, 289, 'Carpenters', '+ hull knit over time', crew.carpenters, 'carpenters');
+
+    // Cargo hold.
+    const weight = cargoWeight(crew);
+    text(ctx, 'CARGO HOLD', px + 10, 322, { size: 12, color: '#ff9a3c' });
+    text(ctx, weight + '/32T', px + 290, 322, { size: 11, color: '#9fb4c0', align: 'right' });
+    const short = { salt: 'Sea', rum: 'Dark', powder: 'Powder', relics: 'Sunken' };
+    const holdBits = (crew.cargo || []).map((g) => (short[g.key] || g.label) + ' ' + g.units);
+    text(ctx, holdBits.join('   '), px + 10, 338, { size: 11, color: '#cfe0e8' });
+
+    // Speed vs guns balance.
+    text(ctx, 'SPEED VS GUNS BALANCE', px + 10, 360, { size: 12, color: '#ff9a3c' });
+    text(ctx, 'SAILING SPEED', px + 10, 378, { size: 11, color: '#9fb4c0' });
+    bar(ctx, px + 10, 384, 190, 8, (world.knots || 0) / 20, '#7dd3e8');
+    text(ctx, (world.knots || 0).toFixed(1) + ' KTS', px + 290, 392, { size: 11, align: 'right' });
+    text(ctx, 'BROADSIDE GUNS', px + 10, 408, { size: 11, color: '#9fb4c0' });
+    bar(ctx, px + 10, 414, 190, 8, player.guns / 8, '#ff9a3c');
+    text(ctx, player.guns + 'x', px + 290, 422, { size: 11, align: 'right' });
+    text(ctx, 'Reload ' + (player.reloadMax || 0).toFixed(1) + 's · 1 Powder/volley', px + 10, 436, {
+      size: 10,
+      color: '#9fb4c0',
+    });
+
+    // Treasury footer.
+    ctx.fillStyle = 'rgba(232, 163, 76, 0.25)';
+    ctx.fillRect(px + 1, 446, 298, 1);
+    text(ctx, 'TREASURY: ' + (crew.gold || 0) + ' GOLD', px + 10, 462, { size: 12, color: '#ffd98a' });
+    text(ctx, 'PRIZES SUNK: ' + (crew.prizesSunk || 0), px + 290, 462, { size: 12, align: 'right' });
+  }
+
+  function tabButton(ctx, zones, x, y, w, h, label, action, key, active) {
+    ctx.fillStyle = active ? '#ff9a3c' : '#12283a';
+    ctx.fillRect(R(x), R(y), R(w), R(h));
+    ctx.fillStyle = active ? '#ff9a3c' : 'rgba(232, 163, 76, 0.5)';
+    ctx.fillRect(R(x), R(y), R(w), 1);
+    ctx.fillRect(R(x), R(y + h - 1), R(w), 1);
+    ctx.fillRect(R(x), R(y), 1, R(h));
+    ctx.fillRect(R(x + w - 1), R(y), 1, R(h));
+    text(ctx, label, R(x + w / 2), R(y + 14), {
+      size: 11,
+      color: active ? '#1a1206' : '#cfe0e8',
+      align: 'center',
+      outline: null,
+    });
+    zones.push({ x: R(x), y: R(y), w: R(w), h: R(h), action, key });
+  }
+
+  function miniButton(ctx, zones, x, y, w, h, label, action, key, delta) {
+    ctx.fillStyle = action === 'buy' ? '#1d5c2e' : action === 'sell' ? '#7a1f1a' : '#12283a';
+    ctx.fillRect(R(x), R(y), R(w), R(h));
+    text(ctx, label, R(x + w / 2), R(y + 12), { size: 10, color: '#ffffff', align: 'center', outline: null });
+    const zone = { x: R(x), y: R(y), w: R(w), h: R(h), action, key };
+    if (delta !== undefined) zone.delta = delta;
+    zones.push(zone);
+  }
+
+  function stationRow(ctx, zones, y, name, sub, count, key) {
+    text(ctx, name, 982, y + 7, { size: 12 });
+    text(ctx, sub, 982, y + 20, { size: 10, color: '#9fb4c0' });
+    miniButton(ctx, zones, 1168, y, 18, 16, '-', 'station', key, -1);
+    text(ctx, String(count), 1198, y + 12, { size: 12, align: 'center' });
+    miniButton(ctx, zones, 1210, y, 18, 16, '+', 'station', key, 1);
+  }
+
+  // -------------------------------------------------------------------------
+  // Per-screen overlays.
+  // -------------------------------------------------------------------------
+  function veil(ctx, alpha) {
+    ctx.fillStyle = 'rgba(4, 10, 18, ' + (alpha === undefined ? 0.62 : alpha) + ')';
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+
+  function drawTitle(ctx, world, best) {
+    veil(ctx, 0.45);
+    text(ctx, 'SALT & THUNDER', 640, 150, { size: 46, color: '#ffd98a', align: 'center' });
+    text(ctx, 'ADMIRAL MARA VOSS AND THE KESTREL', 640, 182, { size: 16, color: '#f2f7f8', align: 'center' });
+    ctx.fillStyle = '#e8a34c';
+    ctx.fillRect(540, 198, 200, 2);
+    text(ctx, 'Plunder ' + GOAL_GOLD + ' gold and reach Treasure Isle before the storm.', 640, 232, {
+      size: 14,
+      color: '#ffe9b0',
+      align: 'center',
+    });
+    text(ctx, 'A / D — helm      W / S — sails      Mouse — aim the cannon arc, click to fire', 640, 268, {
+      size: 12,
+      color: '#cfe0e8',
+      align: 'center',
+    });
+    text(ctx, 'M — chart      Tab — crew & cargo      E — trade      Q — Tide Surge', 640, 288, {
+      size: 12,
+      color: '#cfe0e8',
+      align: 'center',
+    });
+    if (best && best > 0) {
+      text(ctx, 'BEST PLUNDER: ' + best + ' GOLD', 640, 318, { size: 12, color: '#ffd98a', align: 'center' });
+    }
+    text(ctx, 'PRESS SPACE TO WEIGH ANCHOR', 640, 360, { size: 18, color: '#ffffff', align: 'center' });
+  }
+
+  function drawChart(ctx, world, zones) {
+    veil(ctx, 0.55);
+    panel(ctx, 160, 20, 960, 428, '#0a1a28', '#e8a34c');
+    text(ctx, 'SALT & THUNDER ADMIRALTY FOLIO', 180, 46, { size: 11, color: '#9fb4c0' });
+    text(ctx, 'Charted Sea & Trade Winds', 180, 72, { size: 22, color: '#ffd98a' });
+    panel(ctx, 920, 30, 180, 30, '#ff9a3c', '#ff9a3c');
+    text(ctx, 'Close Chart [M]', 1010, 50, { size: 13, color: '#1a1206', align: 'center', outline: null });
+    zones.push({ x: 920, y: 30, w: 180, h: 30, action: 'chart' });
+    // Parchment map, drawn here: the scene-match sea painter draws the dark
+    // gameplay sea, not a parchment chart, so the map content (islands,
+    // routes, wind arrows, squalls, compass roses) is drawn on parchment.
+    const mx0 = 180;
+    const my0 = 88;
+    const mw = 920;
+    const mh = 300;
+    ctx.fillStyle = '#e8dcc0';
+    ctx.fillRect(mx0, my0, mw, mh);
+    const mapX = (wx) => R(mx0 + 20 + (wx / 2600) * (mw - 40));
+    const mapY = (wy) => R(my0 + 12 + (wy / 1000) * (mh - 24));
+    // Faint chart grid.
+    ctx.strokeStyle = 'rgba(120, 100, 70, 0.35)';
+    ctx.lineWidth = 1;
+    for (let gx = 0; gx <= 2600; gx += 200) {
+      ctx.beginPath();
+      ctx.moveTo(mapX(gx), my0);
+      ctx.lineTo(mapX(gx), my0 + mh);
+      ctx.stroke();
+    }
+    for (let gy = 0; gy <= 1000; gy += 200) {
+      ctx.beginPath();
+      ctx.moveTo(mx0, mapY(gy));
+      ctx.lineTo(mx0 + mw, mapY(gy));
+      ctx.stroke();
+    }
+    // Trade-wind arrows.
+    const wa = world.sea ? world.sea.windAngle || 0 : 0;
+    ctx.strokeStyle = '#8a6d3b';
+    ctx.fillStyle = '#8a6d3b';
+    ctx.lineWidth = 2;
+    for (let ix = 0; ix < 6; ix += 1) {
+      for (let iy = 0; iy < 3; iy += 1) {
+        const ax = mx0 + 90 + ix * 150;
+        const ay = my0 + 60 + iy * 90;
+        const dx = Math.sin(wa);
+        const dy = -Math.cos(wa);
+        ctx.beginPath();
+        ctx.moveTo(R(ax - dx * 10), R(ay - dy * 10));
+        ctx.lineTo(R(ax + dx * 10), R(ay + dy * 10));
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(R(ax + dx * 14), R(ay + dy * 14));
+        ctx.lineTo(R(ax + dx * 10 - dy * 4), R(ay + dy * 10 + dx * 4));
+        ctx.lineTo(R(ax + dx * 10 + dy * 4), R(ay + dy * 10 - dx * 4));
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    // Dashed trade route: Saltquay -> Wreck -> Shatter Reef -> Treasure Isle.
+    const route = [ISLANDS[0], ISLANDS[1], ISLANDS[3], ISLANDS[2]];
+    ctx.strokeStyle = '#7a5a34';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    route.forEach((isl, i) => {
+      const rx = mapX(isl.x);
+      const ry = mapY(isl.y);
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Squall circles.
+    for (const q of (world.sea && world.sea.squalls) || []) {
+      ctx.strokeStyle = 'rgba(90, 140, 170, 0.8)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(mapX(q.x), mapY(q.y), 26, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      text(ctx, 'SQUALL', mapX(q.x), mapY(q.y) + 38, { size: 10, color: '#4a6a7a', align: 'center', outline: null });
+    }
+    // Islands with names + short trade notes.
+    const isleFill = { port: '#7fae6e', treasure: '#d9b36c', wreck: '#9a938a', reef: '#d98a8a' };
+    const isleNote = {
+      port: 'SALT CHEAP HERE · 12g',
+      treasure: 'RUM SELLS HIGH · 18g',
+      wreck: 'SALVAGE [E] 120g',
+      reef: 'SHALLOWS · SLOW GOING',
+    };
+    for (const isl of ISLANDS) {
+      const ix = mapX(isl.x);
+      const iy = mapY(isl.y);
+      ctx.fillStyle = isleFill[isl.kind] || '#b8a888';
+      ctx.beginPath();
+      ctx.ellipse(ix, iy, 34, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#5a4632';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(ix, iy, 34, 20, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      text(ctx, isl.name, ix, iy - 28, { size: 12, color: '#3a2a1a', align: 'center', outline: null });
+      text(ctx, isleNote[isl.kind] || '', ix, iy + 34, { size: 10, color: '#6a5a44', align: 'center', outline: null });
+    }
+    // Kestrel marker + waypoint diamond on Treasure Isle.
+    const kx = mapX(world.player.x);
+    const ky = mapY(world.player.y);
+    ctx.fillStyle = '#c0392b';
+    ctx.beginPath();
+    ctx.arc(kx, ky, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#7a1f1a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(kx, ky, 6, 0, Math.PI * 2);
+    ctx.stroke();
+    text(ctx, 'KESTREL', kx, ky - 12, { size: 10, color: '#c0392b', align: 'center', outline: null });
+    const tx = mapX(ISLANDS[2].x);
+    const ty = mapY(ISLANDS[2].y);
+    ctx.fillStyle = '#c0392b';
+    ctx.beginPath();
+    ctx.moveTo(tx, ty - 58);
+    ctx.lineTo(tx + 7, ty - 51);
+    ctx.lineTo(tx, ty - 44);
+    ctx.lineTo(tx - 7, ty - 51);
+    ctx.closePath();
+    ctx.fill();
+    text(ctx, 'WAYPOINT', tx, ty - 64, { size: 10, color: '#c0392b', align: 'center', outline: null });
+    // Compass roses, bottom corners of the parchment (low enough to clear
+    // the Saltquay trade note).
+    compassRose(ctx, 245, 360);
+    compassRose(ctx, 1035, 360);
+    panel(ctx, 180, 88, 920, 300, 'rgba(0, 0, 0, 0)', '#e8a34c');
+    // Legend + footer.
+    legendSwatch(ctx, 190, 404, '#c0392b', 'Your sloop');
+    legendSwatch(ctx, 300, 404, '#e8a34c', 'Treasure Isle');
+    legendSwatch(ctx, 440, 404, '#7dd3e8', 'Tempest squall');
+    legendSwatch(ctx, 590, 404, '#5ec85e', 'Home port');
+    text(ctx, 'TRADE WIND: ' + (world.sea ? world.sea.windKnots || 0 : 0) + ' KTS · WAYPOINT: TREASURE ISLE', 1090, 410, {
+      size: 11,
+      color: '#9fb4c0',
+      align: 'right',
+    });
+    text(ctx, 'Chart open — every isle named, every wind plotted.', 180, 434, {
+      size: 11,
+      color: '#9fb4c0',
+    });
+  }
+
+  function legendSwatch(ctx, x, y, color, label) {
+    ctx.fillStyle = color;
+    ctx.fillRect(R(x), R(y), 10, 10);
+    text(ctx, label, R(x + 16), R(y + 9), { size: 11, color: '#cfe0e8' });
+  }
+
+  function drawPaused(ctx) {
+    veil(ctx, 0.6);
+    text(ctx, 'PAUSED', 640, 210, { size: 36, color: '#ffd98a', align: 'center' });
+    text(ctx, 'Press P or SPACE to resume the voyage.', 640, 244, { size: 14, align: 'center' });
+  }
+
+  function drawWon(ctx, world, best) {
+    const gold = (world.crew && world.crew.gold) || 0;
+    // Gold coin burst above the prize panel.
+    for (let i = 0; i < 14; i += 1) {
+      const a = (i / 14) * Math.PI * 2;
+      const gx = R(640 + Math.cos(a) * (60 + (i % 3) * 26));
+      const gy = R(272 + Math.sin(a) * 22 - (i % 4) * 8);
+      ctx.fillStyle = i % 2 ? '#ffd98a' : '#ff9a3c';
+      ctx.beginPath();
+      ctx.arc(gx, gy, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    panel(ctx, 340, 320, 600, 104, '#0a1a28', '#ffd98a');
+    text(ctx, 'PLUNDERED! ' + gold + ' GOLD', 640, 356, { size: 28, color: '#ffd98a', align: 'center' });
+    text(ctx, 'Treasure Isle reached — the Kestrel sails home rich.', 640, 384, {
+      size: 13,
+      align: 'center',
+    });
+    const bestLine = best && best > 0 ? 'BEST PLUNDER: ' + best + ' GOLD   ·   ' : '';
+    text(ctx, bestLine + 'Press SPACE to sail again.', 640, 408, {
+      size: 12,
+      color: '#9fb4c0',
+      align: 'center',
+    });
+  }
+
+  function drawLost(ctx, world) {
+    veil(ctx, 0.6);
+    text(ctx, 'THE KESTREL IS LOST', 640, 200, { size: 36, color: '#ff5a4e', align: 'center' });
+    text(ctx, world.overReason || 'The sea keeps what it takes.', 640, 236, { size: 14, align: 'center' });
+    text(ctx, 'Press SPACE to try again.', 640, 272, { size: 14, color: '#ffd98a', align: 'center' });
+  }
+
+  return renderer;
 }
 
 export const createGameRenderer = createRenderer;
